@@ -7,7 +7,27 @@ import random
 import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_scatter import scatter_add
+try:
+    from torch_scatter import scatter_add
+except (ImportError, OSError):
+    # A100(Ubuntu 20.04, glibc 2.31)装不了 torch_scatter 的预编译 wheel(需 glibc>=2.32)。
+    # 回退到等价的 Tensor.scatter_add_(与 torch_scatter 的 sum-scatter 同语义;仅在 torch_scatter 加载失败时启用)。
+    _fallback_notice = []
+
+    def scatter_add(src, index, dim=0, dim_size=None):
+        if not _fallback_notice:
+            _fallback_notice.append(1)
+            print("[mae_model] torch_scatter unavailable; using scatter_add_ fallback", file=sys.stderr, flush=True)
+        if dim_size is None:
+            dim_size = int(index.max()) + 1 if index.numel() > 0 else 0
+        shape = list(src.shape)
+        shape[dim] = dim_size
+        out = torch.zeros(shape, dtype=src.dtype, device=src.device)
+        if index.dim() < src.dim():
+            view = [1] * src.dim()
+            view[dim] = -1
+            index = index.view(view).expand_as(src)
+        return out.scatter_add_(dim, index, src)
 from torch_geometric.utils import softmax
 from torch_geometric.data import Data
 from torch_geometric.nn import GlobalAttention
