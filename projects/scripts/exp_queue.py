@@ -268,10 +268,10 @@ def _test5_arm(sub: str, note: str) -> Arm:
     )
 
 
-_ARM_E_TIME = _test5_arm("E_time", "E→onehot_ordinary 复现时间轴链对照 {report/deleak} × mlp_clinic_flatten")
+_ARM_E_TIME = _test5_arm("E_time", "E→onehot_ordinary 复现时间轴链对照 {report/deleak} × mlp_clinic_flatten + reach_raw(第三臂对 {reach_raw,reach} 时间侧)")
 _ARM_E_FIELD = _test5_arm("E_field", "E→onehot_ordinary 复现字段轴链对照 {deleak/reach}")
-_ARM_M_TIME = _test5_arm("M_time", "M→snn_clinic_flatten（多模态 3 集 BRCA/LIHC/KIRC 默认 parked）复现时间轴链对照")
-_ARM_M_FIELD = _test5_arm("M_field", "M→clinic_cox 复现字段轴链对照 {deleak/reach}")
+_ARM_M_TIME = _test5_arm("M_time", "M→snn_clinic_flatten（14 主集 ∪ COAD/KIRP）+ survgc_f/survpc_f/survpgc_f（registry 多模态 5 集）复现时间轴链对照")
+_ARM_M_FIELD = _test5_arm("M_field", "M→clinic_cox 复现字段轴链对照 {deleak/reach} + reach_raw(第三臂对 {reach_raw,reach} 时间侧)")
 
 # --- search：Test_3 搜索 / Test_6 试点 ---------------------------------------
 
@@ -786,20 +786,18 @@ def cmd_t5_enqueue(arm: Arm, opts) -> int:
 
     load_all_schemes()
     datasets = datasets_for(arm, opts.datasets)
+    if arm.sub in ("E_time", "E_field", "M_time", "M_field"):
+        # 2026-10-15 用户拍板：多模态对比固定 registry 5 集，不按主集筛；
+        # Test_5 四子检查统一 16 集口径（COAD/KIRP 加入），单模态-多模态同集对比。
+        # E_field/M_field 的 reach 臂在 COAD/KIRP 无搜索产物 → 自动 skip（先跑 Test_3 搜索）。
+        datasets = C5.with_multimodal_studies(datasets)
     only = tuple(opts.only or ())
     missing = t5_missing_encodings(arm, datasets)
     jobs = C5.build_jobs(arm.sub, datasets, conf_filters=only)
     expect = C5.expected_counts(datasets)[arm.sub]["total"]
-    parked_jobs: list[dict] = []
-    if arm.sub == "M_time" and not opts.include_multimodal:
-        parked_jobs = [j for j in jobs if j["modality"] in C5.PARK_MODALITIES]
-        jobs = [j for j in jobs if j["modality"] not in C5.PARK_MODALITIES]
     print(f"[{arm.tag}][{arm.sub}] expected={expect} jobs={len(jobs)} "
-          f"parked={len(parked_jobs)} missing_encodings={len(missing)}"
+          f"missing_encodings={len(missing)}"
           + ("  (dry-run)" if opts.dry_run else ""))
-    if parked_jobs:
-        print(f"[{arm.tag}][{arm.sub}] PARK {sorted({j['modality'] for j in parked_jobs})}: "
-              f"{C5.park_reason(C5.PARK_MODALITIES[0])}")
     for row in missing:
         print(f"[{arm.tag}][{arm.sub}]   SKIP missing encoding: {row[0]} {row[1]} {row[2]} "
               f"({row[3]}) -> {row[4]}")
@@ -811,19 +809,6 @@ def cmd_t5_enqueue(arm: Arm, opts) -> int:
     print(f"[{arm.tag}][{arm.sub}] QUEUE root={queued['root']} "
           f"created={len(queued['created'])} existing={len(queued['existing'])} "
           f"retried={len(queued.get('retried', []))}")
-    if parked_jobs:
-        # C5.park_jobs 内部用 Test_5_common.queue_root(sub)；--queue-root 演练时 parked/ 同步改道
-        #（默认无覆盖时两者相等，行为逐字同旧 Test_5_enqueue.py）。
-        real_queue_root = C5.queue_root
-        if Path(real_queue_root(arm.sub)) != arm.queue_root:
-            C5.queue_root = lambda _sub: arm.queue_root
-        try:
-            parked = C5.park_jobs(parked_jobs, arm.sub)
-        finally:
-            C5.queue_root = real_queue_root
-        print(f"[{arm.tag}][{arm.sub}] PARKED root={parked['root']} "
-              f"created={len(parked['created'])} existing={len(parked['existing'])} "
-              f"(drainer 不读 parked/)")
     return 1 if missing else 0
 
 
@@ -968,7 +953,7 @@ def cmd_list(opts) -> int:
             qr = str(arm.queue_root.relative_to(ROOT))
         except ValueError:
             qr = str(arm.queue_root)
-        print(f"{arm.name:18s} {arm.backend:11s} {"":6s} {qr:48s} {arm.note}")
+        print(f"{arm.name:18s} {arm.backend:11s} {qr:48s} {arm.note}")
     print(f"\n别名: " + ", ".join(f"{k}={v}" for k, v in ARM_ALIASES.items()))
     return 0
 
@@ -1035,8 +1020,6 @@ def main(argv=None) -> int:
     parser.add_argument("--interval", type=int, default=None, help="run 监督轮询秒数（默认 30）")
     parser.add_argument("--variant", default=None, help="Test_3 两臂变体（b / ksig / best）")
     parser.add_argument("--only", action="append", default=[], help="conf 过滤子串，可重复（Test_5 enqueue 用）")
-    parser.add_argument("--include_multimodal", action="store_true",
-                        help="Test_5 M_time 的 survgc_f/survpgc_f 也按常规投放")
     parser.add_argument("--sub", action="append", default=[],
                         help="scheduler 纳入的 Test_5 子检查，可重复")
     parser.add_argument("--dry_run", action="store_true")
@@ -1287,7 +1270,10 @@ def _recover_stale_running(root: Path) -> int:
                     except ValueError:
                         pid = 0
         if not pid or not pid_alive(pid):
-            _release(path)
+            try:
+                _release(path)
+            except FileNotFoundError:
+                continue  # 另一条 run 已认领/移动该 conf(多卡并发共用桶)
             moved += 1
             print(f"[run] recover {path.name} (pid {pid} 已死)", flush=True)
     return moved
@@ -1303,7 +1289,10 @@ def _retry_failed(root: Path) -> int:
         except Exception:  # noqa: BLE001
             # 非 JSON 的 bash 风格 cindex conf:无 run_tries 记账,清 .err 后直接放回队列重试
             path.with_suffix(".err").unlink(missing_ok=True)
-            _release(path)
+            try:
+                _release(path)
+            except FileNotFoundError:
+                continue  # 另一条 run 已重试并移动该 conf(多卡并发共用桶)
             moved += 1
             print(f"[run] retry {path.name} (bash conf)", flush=True)
             continue
@@ -1312,7 +1301,10 @@ def _retry_failed(root: Path) -> int:
             continue
         job["run_tries"] = tries + 1
         path.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        _release(path)
+        try:
+            _release(path)
+        except FileNotFoundError:
+            continue  # 另一条 run 已重试并移动该 conf(多卡并发共用桶)
         moved += 1
         print(f"[run] retry {path.name} (第 {tries + 1} 次)", flush=True)
     return moved

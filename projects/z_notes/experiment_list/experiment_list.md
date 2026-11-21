@@ -120,14 +120,14 @@ Test_2  之前的工作没做时间处理 → 高估       Test_3 之前的工�
 ### Test_5 不变性
 
 - **命题**:两条链(时间轴/字段轴)的结论在换编码(E)、换分析器(M)、换指标(Q)后依然成立。
-- **数据集**:14 主集;多模态(M 轴 snn / survgc_f)仅 BRCA/LIHC/KIRC。
+- **数据集**:14 主集;多模态(M 轴 snn / survgc_f / survpc_f / survpgc_f)固定 registry 5 集(BRCA/COAD/KIRC/KIRP/LIHC,不按主集筛;Test_5 四子检查统一 16 集口径 = 主集 ∪ {COAD, KIRP},做单模态-多模态同集对比;E_field/M_field 的 reach 臂在 COAD/KIRP 缺搜索产物,自动 skip)。
 - **三轴**:
 1. **编码**E = prompt(CONCH 文本 = field bank prompt 变体,基线)/ onehot_ordinary(临床值按 GDC 字典定型 = field bank onehot 变体,全局共享词表;原 baseline 物化线已退役 2026-10-13)/ hgcn_clinic(全连接图节点,**编码先落地、评估臂待 HGCN 模型接入后补跑**);
-2. **模型**M = mlp_clinic_flatten(基线)/ snn_clinic_flatten / clinic_cox / survgc_f+survpgc_f(多模态,仅 BRCA/LIHC/KIRC,本轮不含 HGCN 模型);
+2. **模型**M = mlp_clinic_flatten(基线)/ snn_clinic_flatten / clinic_cox / survgc_f+survpc_f+survpgc_f(多模态,registry 5 集:BRCA/COAD/KIRC/KIRP/LIHC,不按主集筛,本轮不含 HGCN 模型);
 3. **指标**Q = cv_c_mean(基线)+ IBS(1–60 月)+ AUC@24/60 + IPCW(Q 层先修复 Clinic_Analyzer 指标实现再统一重算)。
-- **四个子检查 = 轴 × 链对照**:`E_time` / `E_field`(换编码,本轮只跑 onehot_ordinary 臂)、`M_time` / `M_field`(换分析器),臂对映射见 arm_registry「Test_5 子检查 = 轴 × 臂对」;`E_time`/`M_time` 的历史产物基于已删 apipe 编码,重建批次待排期;本轮约 436 新 confs(hgcn 评估臂 ≈190 待模型接入,全量 ≈626);锁定基线(landmark_0、5 折 seed 0、14 主集)不变;数据轴(CPTAC/MMRF)另行。
+- **四个子检查 = 轴 × 链对照**:`E_time` / `E_field`(换编码,本轮只跑 onehot_ordinary 臂)、`M_time` / `M_field`(换分析器),臂对映射见 arm_registry「Test_5 子检查 = 轴 × 臂对」;**第三臂对 {`reach_raw`, `reach`}**(2026-10-15 用户拍板补:Test_4 档 4 的保护,reach_raw 落 E_time/M_field,各 +14 confs);**M 轴全模型 × 全 F × 全 T 格**(2026-10-18 用户拍板补:snn/多模态的 {`reach`, `reach_raw`} 臂,M_time 新增 +46 confs;E 轴多模态仅 3 个有搜索产物的主集);`E_time`/`M_time` 的历史产物基于已删 apipe 编码,重建批次待排期;本轮约 436 + 28 新 confs(hgcn 评估臂 ≈190 待模型接入,全量 ≈654);锁定基线(landmark_0、5 折 seed 0、14 主集)不变;数据轴(CPTAC/MMRF)另行。
 - **HGCN**(用户指令 2026-10-03):编码先落地(P5:任意 scheme + landmark,pkl 格式不变 + L0-L5 等价性回归),模型暂不接入(用户移植的训练器为独立工作);既有 `outputs/*/A_manual/HGCN_clinic/`(9 数据集)冻结,已备份仓库外。
-- **产物**:`results/Test_5_invariance/{E_time,E_field,M_time,M_field}/`、`results_display/Test_5_invariance/`(q_metrics.csv)。
+- **产物**:`results/Test_5_invariance/{E_time,E_field,M_time,M_field}/`、`results_display/Test_5_invariance/`(Main_invariance_matrix.csv/png 3 链 × 3 轴收口 + Main_topk_overlap.csv + E/M/Q 分轴目录:链 Δ 配对头条图/表 + Appx 水平对照 + Meta 数据源审计 + q_metrics.csv)。展示口径 = 链 Δ 配对(基线 prompt×mlp vs 换轴),非水平对照。
 
 ### Test_6 搜索算法选型(字段轴链选型)
 

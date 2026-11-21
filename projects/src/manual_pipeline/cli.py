@@ -74,7 +74,7 @@ def _add_common_args(parser: argparse.ArgumentParser):
     parser.add_argument(
         "--analyzer",
         default="mlp_clinic_flatten",
-        help="cindex 测评器（analyzer），逗号分隔。没有内外层。默认 mlp_clinic_flatten；可选 mlp_clinic_mean,mlp_clinic_flatten,snn_clinic_mean,snn_clinic_flatten,clinic_cox,survgc_f,survpgc_f。",
+        help="cindex 测评器（analyzer），逗号分隔。没有内外层。默认 mlp_clinic_flatten；可选 mlp_clinic_mean,mlp_clinic_flatten,snn_clinic_mean,snn_clinic_flatten,clinic_cox,survgc_f,survpc_f,survpgc_f。",
     )
     parser.add_argument(
         "--results_dir",

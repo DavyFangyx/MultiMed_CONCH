@@ -3,9 +3,10 @@
 口径来源（唯一来源 = `z_notes/Test_series_spec.md` §8bis 与臂注册表
 `z_notes/experiment_list/arm_registry.md`）：
   E_time   E→onehot_ordinary 复现时间轴链对照 {report(raw)/deleak(landmark_0)} × mlp_clinic_flatten
+           + reach_raw(greedy_raw_{ds}) 第三臂对 {reach_raw, reach} 的时间侧(2026-10-15 拍板补)
   E_field E→onehot_ordinary 复现字段轴链对照 {deleak(work_lm0_{work}_{ds})/ reach(greedy_lm0_{ds})}
-  M_time  M→snn_clinic_flatten（14 主集）+ M→survgc_f/survpgc_f（多模态 3 数据集：BRCA/LIHC/KIRC）复现时间轴链对照
-  M_field M→clinic_cox 复现字段轴链对照
+  M_time  M→snn_clinic_flatten + M→survgc_f/survpc_f/survpgc_f（registry 多模态 5 集：BRCA/COAD/KIRC/KIRP/LIHC，不按主集筛）复现时间轴链对照
+  M_field M→clinic_cox 复现字段轴链对照 + reach_raw 第三臂对 {reach_raw, reach} 的时间侧
 
 臂语义（arm_registry.md；臂 = {F 字段组合, T 时间口径} 二元组，编码 = field bank 统一基座，
 切片装配而非条件因子）：
@@ -67,20 +68,21 @@ SUBS = ("E_time", "E_field", "M_time", "M_field")
 SUB_SPEC = {
     # E 轴(2026-10-13 改名):onehot_ordinary = field bank onehot 变体(全局词表),训练时索引;
     # 原 baseline 物化线(A_manual/baseline)已退役。
-    "E_time": {"encoding": "onehot", "arms": ("report", "deleak"),
+    "E_time": {"encoding": "onehot", "arms": ("report", "deleak", "reach_raw"),
               "modalities": ("mlp_clinic_flatten",), "schemes": "work"},
     "E_field": {"encoding": "onehot", "arms": ("deleak", "reach"),
              "modalities": ("mlp_clinic_flatten",), "schemes": "test3"},
-    "M_time": {"encoding": "text", "arms": ("report", "deleak"),
-              "modalities": ("snn_clinic_flatten", "survgc_f", "survpgc_f"), "schemes": "work"},
-    "M_field": {"encoding": "text", "arms": ("deleak", "reach"), "modalities": ("clinic_cox",),
-             "schemes": "test3"},
+    "M_time": {"encoding": "text",
+              "arms": ("report", "deleak", "reach", "reach_raw"),
+              "modalities": ("snn_clinic_flatten", "survgc_f", "survpc_f", "survpgc_f"), "schemes": "work"},
+    "M_field": {"encoding": "text", "arms": ("deleak", "reach", "reach_raw"),
+             "modalities": ("clinic_cox",), "schemes": "test3"},
 }
 
 # 臂 → (landmark_tag, landmark_time)：report = mask 关（label 回退默认 metadata），
 # 其余 = landmark_0（landmark mask + 风险集 + 时间原点平移 + 派生 label 文件）。
 ARM_LANDMARK = {"report": ("", None), "deleak": (LANDMARK_ARM_TAG, LANDMARK_DAYS),
-                "reach": (LANDMARK_ARM_TAG, LANDMARK_DAYS)}
+                "reach": (LANDMARK_ARM_TAG, LANDMARK_DAYS), "reach_raw": ("", None)}
 
 # deleak 臂（Test_3 臂 B）的本轮范围 = 4 个泛癌种工作 × 14 主集（spec §8bis.2）。
 # paper_HGCN_*_TCGA-* 变体（4 个：KIRC/LIHC/LUAD/LUSC；KIRC 2026-10-12 回主集）不在本轮 deleak 范围：
@@ -88,20 +90,6 @@ ARM_LANDMARK = {"report": ("", None), "deleak": (LANDMARK_ARM_TAG, LANDMARK_DAYS
 # 但 KIRC 的 baseline 产物是否随 T35 清洗需执行前核验，缺失则先补编码。
 DELEAK_WORKS = ("MULTISURV", "SURVPGC", "MMSURV", "INTEGRATIVE_DNN")
 
-# 多模态（WSI+omics）模型：本轮暂不投放（parked/），原因见 park_reason()。
-# 实证：2026-10-04 BRCA survgc_f 试跑，"[WSI filter] kept cases: 0 | removed cases: 1030"
-# —— Clinic_Analyzer 的 label metadata 是 case 级 slide_id（TCGA-A8-A08S.svs），而
-# SurvPGC_Workspace/{study}/P/uni_v1/*.pt 是 slide 级（TCGA-...-DX1.<hash>.pt）；
-# 换成上游 slide 级 metadata（SurvPGC_github_init/datasets_csv/metadata/{study}.csv）
-# 后同一 run 通过（"[WSI filter] kept cases: 1055 | removed cases: 0"，[DONE]）。
-PARK_MODALITIES = ("survgc_f", "survpgc_f")
-
-
-def park_reason(modality: str) -> str:
-    return (f"{modality} 需要 slide 级 label metadata（SurvPGC_github_init/datasets_csv/"
-            "metadata/{study}.csv）；Clinic_Analyzer case 级 metadata 的 slide_id 与 "
-            "P/uni_v1/*.pt 命名不匹配 -> WSI filter kept 0。待 S13 决定 label 源"
-            "（含 landmark_0 派生口径）后再投放。")
 
 
 # ---------------------------------------------------------------------------
@@ -229,14 +217,33 @@ class ArmPlan:
 
 
 def _multimodal_modalities(dataset: str) -> list[str]:
-    """M_time 的模型集合：snn 全 14 主集；survgc_f/survpgc_f 仅 registry 多模态 3 集（BRCA/LIHC/KIRC）。"""
+    """M_time 的模型集合：snn 全 14 主集；survgc_f/survpc_f/survpgc_f 仅 registry 多模态 5 集（BRCA/COAD/KIRC/KIRP/LIHC）。"""
     from greedy.clinic import MULTIMODAL_STUDIES
     from greedy.data import display_to_study
 
     mods = ["snn_clinic_flatten"]
     if display_to_study(dataset) in MULTIMODAL_STUDIES:
-        mods += ["survgc_f", "survpgc_f"]
+        mods += ["survgc_f", "survpc_f", "survpgc_f"]
     return mods
+
+
+def with_multimodal_studies(datasets: list[str]) -> list[str]:
+    """Test_5 四子检查数据集 = 主集 ∪ registry 多模态 5 集（2026-10-15 用户拍板）。
+
+    多模态对比固定 5 集、不按主集筛：COAD/KIRP 加入名单，
+    单模态模型与多模态模型同集对比。去重按 study 判（TCGA-LIHC/TCGA_LIHC
+    两种 display 拼写归一）。
+    """
+    from common.patient_set import display_to_study
+    from greedy.clinic import MULTIMODAL_STUDIES
+
+    result = list(datasets)
+    present = {display_to_study(d) for d in result}
+    for study in MULTIMODAL_STUDIES:
+        if study not in present:
+            result.append(study.upper().replace("_", "-"))
+            present.add(study)
+    return result
 
 
 def arm_plans(sub: str, dataset: str) -> list[ArmPlan]:
@@ -247,12 +254,13 @@ def arm_plans(sub: str, dataset: str) -> list[ArmPlan]:
     spec = SUB_SPEC[sub]
     plans: list[ArmPlan] = []
     for arm in spec["arms"]:
-        if spec["schemes"] == "work":
+        if arm in ("reach", "reach_raw"):
+            schemes = [greedy_scheme_name(dataset, t="raw" if arm == "reach_raw" else "lm0")]
+        elif spec["schemes"] == "work":
             t = "raw" if arm == "report" else "lm0"
             schemes = [work_scheme_name(w, dataset, t) for w in work_schemes(dataset)]
         else:
-            schemes = ([work_scheme_name(w, dataset, "lm0") for w in DELEAK_WORKS]
-                       if arm == "deleak" else [greedy_scheme_name(dataset)])
+            schemes = [work_scheme_name(w, dataset, "lm0") for w in DELEAK_WORKS]
         if sub == "M_time":
             modalities = _multimodal_modalities(dataset)
         else:
@@ -370,44 +378,10 @@ def expected_counts(datasets: list[str] | None = None) -> dict[str, dict]:
     return out
 
 
-def park_jobs(jobs: list[dict], sub: str) -> dict:
-    """把 job 写成 `<queue_root>/parked/*.conf`（flat，同 univariate 臂的 parked 惯例）。
-
-    parked/ 不被 drainer 读取（cindex 只扫 queue/running/done/failed），= 暂缓投放、
-    不丢 conf，S13 决定后可手工 mv 回 queue/。幂等：同名已存在即 existing。
-    """
-    from manual_pipeline.cindex import _write_exclusive, conf_text
-
-    root = queue_root(sub) / "parked"
-    root.mkdir(parents=True, exist_ok=True)
-    created, existing = [], []
-    for job in jobs:
-        dest = root / job["conf_name"]
-        if dest.exists():
-            existing.append(dest)
-            continue
-        content = conf_text(
-            study=job["study"],
-            scheme=job["scheme"],
-            modality=job["modality"],
-            clinic_dir=job["clinic_dir"],
-            split_dir=job["split_dir"],
-            results_base=job["results_base"],
-            seed=job.get("seed", 0),
-            max_epochs=job.get("max_epochs"),
-            landmark_tag=job.get("landmark_run_tag", job.get("landmark_tag", "")),
-            exp_group=job.get("exp_group"),
-            label_file=job.get("label_file"),
-        )
-        if _write_exclusive(dest, content):
-            created.append(dest)
-    return {"root": root, "created": created, "existing": existing}
-
-
 def queue_status(sub: str) -> dict[str, int]:
     root = queue_root(sub)
     return {bucket: len(list((root / bucket).glob("*.conf")))
-            for bucket in ("queue", "running", "done", "failed", "parked")}
+            for bucket in ("queue", "running", "done", "failed")}
 
 
 def print_status(datasets: list[str] | None = None) -> None:
@@ -421,10 +395,9 @@ def print_status(datasets: list[str] | None = None) -> None:
         n = counts[sub]["total"]
         grand += n
         print(f"[test_5] {sub}: expected={n:4d} queue={st['queue']:3d} running={st['running']:2d} "
-              f"done={st['done']:4d} failed={st['failed']:3d} parked={st['parked']:3d} "
+              f"done={st['done']:4d} failed={st['failed']:3d} "
               f"root={queue_root(sub)}")
-    print(f"[test_5] 合计 expected={grand}（M_time 的 survgc_f/survpgc_f 在 parked/ 时少 56 = BRCA/LIHC/KIRC 三集）")
-    print(f"[test_5] 多模态暂缓: {park_reason(PARK_MODALITIES[0])}")
+    print(f"[test_5] 合计 expected={grand}")
 
 
 if __name__ == "__main__":

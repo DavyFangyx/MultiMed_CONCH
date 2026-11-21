@@ -85,6 +85,15 @@ def _collect_records(roots):
     return unique
 
 
+def _missing_algos(records, competitors) -> list[str]:
+    """竞争算法/参考线在结果里整体缺席的名单(完整性闸门)。
+
+    注意括号:`-` 优先级高于 `|`,union 必须先算。
+    """
+    return sorted((set(competitors) | {"A0_full", "A0b_topk"})
+                  - {row["algorithm"] for row in records})
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Test_6 搜索算法选型 bake-off 汇总(比较性 GT)")
     parser.add_argument("--results-root", default=str(ROOT / "results/Test_6_search/prompt"),
@@ -111,6 +120,12 @@ def main(argv=None):
         if not records:
             print(f"[bakeoff] cap={cap} 无 seed_*/result.json,跳过: {cap_root}")
             continue
+        # 完整性闸门:竞争算法或参考线整体缺席(典型 = 队列任务全挂)时,
+        # 判定表照常产出但 decision 标记不可采信——防止缺算法时静默拍板。
+        missing = _missing_algos(records, competitors)
+        if missing:
+            print(f"[bakeoff][warn] cap={cap} 结果缺失算法: {', '.join(missing)}"
+                  "——decision 不可采信,补齐后重跑报告", flush=True)
         horizon = args.budget_cap if args.budget_cap is not None else (cap if cap is not None else 500)
         display = Path(args.display_root)
         if not display.is_absolute():
@@ -127,6 +142,9 @@ def main(argv=None):
         _write_csv(display / "ranks.csv", ranks)
         decision = decide(records, delta=args.delta, competitors=competitors)
         decision["comparative_gt"] = {"/".join(instance): value for instance, value in gt.items()}
+        decision["decision_valid"] = not missing
+        if missing:
+            decision["missing_algorithms"] = missing
         (display / "decision.json").write_text(
             json.dumps(decision, ensure_ascii=False, indent=2, allow_nan=True) + "\n", encoding="utf-8")
         plot_anytime(records, display, budget_cap=horizon)

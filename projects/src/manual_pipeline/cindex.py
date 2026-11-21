@@ -456,6 +456,11 @@ def iter_cindex_jobs(
         landmark_time=landmark_time,
         results_root=results_root,
     )
+    slide_label_file, slide_label_stats = _slide_landmark_label_file(
+        study=study,
+        landmark_time=landmark_time,
+        results_root=results_root,
+    )
     out = []
     # ① F×T 臂方案:clinic_dir = bank embeddings/pt,字段名单训练时解析(不物化切片)。
     for scheme, info in arm_schemes:
@@ -484,9 +489,16 @@ def iter_cindex_jobs(
                 continue
         bank_fp = bank_fingerprint(bank_dir(dataset_name, t, encoding=bank_encoding))
         for modality in modality_list:
-            if modality in MULTIMODAL_MODALITIES and study not in MULTIMODAL_STUDIES:
-                print(f"  skip {modality} for {dataset_name}: multimodal models are {MULTIMODAL_DISPLAY} only")
-                continue
+            if modality in MULTIMODAL_MODALITIES:
+                if study not in MULTIMODAL_STUDIES:
+                    print(f"  skip {modality} for {dataset_name}: multimodal models are {MULTIMODAL_DISPLAY} only")
+                    continue
+                if slide_label_file is None:
+                    print(f"  skip {modality} for {dataset_name}: 缺 slide 级 label"
+                          f"（先跑 scripts/build_slide_metadata.py 生成 metadata_slide/{study}.csv）")
+                    continue
+            job_label_file = slide_label_file if modality in MULTIMODAL_MODALITIES else label_file
+            job_label_stats = slide_label_stats if modality in MULTIMODAL_MODALITIES else label_stats
             out.append(
                 {
                     "dataset": dataset_name,
@@ -503,8 +515,8 @@ def iter_cindex_jobs(
                     "landmark_tag": landmark_tag,
                     "landmark_run_tag": run_tag,
                     "landmark_time": landmark_time,
-                    "label_file": label_file,
-                    "label_stats": label_stats,
+                    "label_file": job_label_file,
+                    "label_stats": job_label_stats,
                     "field_template": field_template,
                     "field_greedy": field_greedy,
                     "bank_fp": bank_fp,
@@ -535,9 +547,15 @@ def iter_cindex_jobs(
             print(f"  skip missing embeddings: {job['scheme']} -> {clinic_dir}")
             continue
         for modality in modality_list:
-            if modality in MULTIMODAL_MODALITIES and study not in MULTIMODAL_STUDIES:
-                print(f"  skip {modality} for {dataset_name}: multimodal models are {MULTIMODAL_DISPLAY} only")
-                continue
+            if modality in MULTIMODAL_MODALITIES:
+                if study not in MULTIMODAL_STUDIES:
+                    print(f"  skip {modality} for {dataset_name}: multimodal models are {MULTIMODAL_DISPLAY} only")
+                    continue
+                if slide_label_file is None:
+                    print(f"  skip {modality} for {dataset_name}: 缺 slide 级 label"
+                          f"（先跑 scripts/build_slide_metadata.py 生成 metadata_slide/{study}.csv）")
+                    continue
+            job_label_file = slide_label_file if modality in MULTIMODAL_MODALITIES else label_file
             row_scheme = landmark_scheme_name(job["scheme"], run_tag)
             run_name = f"{study}__{row_scheme}"
             out.append(
@@ -556,8 +574,8 @@ def iter_cindex_jobs(
                     "landmark_tag": landmark_tag,
                     "landmark_run_tag": run_tag,
                     "landmark_time": landmark_time,
-                    "label_file": label_file,
-                    "label_stats": label_stats,
+                    "label_file": job_label_file,
+                    "label_stats": slide_label_stats if modality in MULTIMODAL_MODALITIES else label_stats,
                     "run_name": run_name,
                     "conf_name": conf_filename(study, job["scheme"], modality, run_tag,
                                                 family=conf_prefix),
@@ -573,6 +591,38 @@ def iter_cindex_jobs(
                 }
             )
     return out
+
+
+def _slide_landmark_label_file(
+    *,
+    study: str,
+    landmark_time,
+    results_root: Path | str | None = None,
+) -> tuple[Path | None, dict | None]:
+    """多模态（WSI filter）专用 label：slide 级表上做同样的 landmark 三要件派生。
+
+    case 级 label 的 slide_id 与 P/uni_v1/*.pt 命名不匹配（WSI filter kept=0）；
+    slide 级表 = scripts/build_slide_metadata.py 的 metadata_slide/{study}.csv
+    （按 slide 枚举 + case_id 左连接 case 级表）。产物落
+    results/labels/{study}__landmark_{T}_slide.csv，与 case 级文件并存、互不覆盖。
+    metadata_slide 未生成时返回 (None, None)，多模态 conf 相应跳过。
+    """
+    slide_src = DEFAULT_ANALYZER_DIR / "data" / "datasets_csv" / "metadata_slide" / f"{study}.csv"
+    if not slide_src.is_file():
+        return None, None
+    if landmark_time is None:
+        # raw 臂(mask 关)对照:slide 级原表,不做 landmark 派生(与 case 级 raw 同口径)
+        return slide_src, None
+    label_file, stats = build_landmark_label_file(
+        study=study,
+        landmark_time=landmark_time,
+        analyzer_dir=DEFAULT_ANALYZER_DIR,
+        label_file=slide_src,
+        results_root=results_root,
+        out_path=Path(results_root) / "labels" / f"{study}__landmark_{int(landmark_time)}_slide.csv",
+    )
+    print(f"  [landmark T={int(landmark_time)} slide] {format_risk_set_summary(stats)} -> {label_file}")
+    return label_file, stats
 
 
 def _landmark_label_file(

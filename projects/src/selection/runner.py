@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from common.paths import test_results_dir
+from common.paths import dataset_univariate_results_dir, test_results_dir
 
 from .config import MODALITY, parse_seeds, budget_cap_for, STOP_MODES, DEFAULT_STOP_MODE
 from .evaluator import Evaluator
@@ -30,7 +30,9 @@ REFERENCE_ALGOS = ("A0_full", "A0b_topk")  # 参考线,不参与预算竞争(Tes
 
 
 def _univariate_paths(dataset, landmark_tag, seed, modality, csv_path=None, config_path=None):
-    root = test_results_dir("Test_1a/arm_t0") / "prompt" / landmark_tag / dataset / modality
+    # 2026-10-14 口径:单字段先验根 = results/single_lm0/univariate/(paths.py
+    # dataset_univariate_results_dir 同款);旧 Test_1a/arm_t0 布局已归档,不再作为默认。
+    root = dataset_univariate_results_dir(dataset, "prompt", landmark_tag) / modality
     if int(seed) != 0:
         root = root / f"seed_{seed}"
     return Path(csv_path) if csv_path else root / "field_cindex.csv", Path(config_path) if config_path else root / "run_config.json"

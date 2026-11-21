@@ -67,3 +67,19 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_seed_record_and_aggregate_carry_modality(Path(tmp))
     print("ok")
+
+
+def test_bakeoff_report_missing_algos_gate():
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    from run_bakeoff_report import _missing_algos
+
+    competitors = ("A1_random", "A2_greedy", "A3_beam", "A4_anneal",
+                   "A5_genetic", "A6_aco", "SEAS")
+    partial = [{"algorithm": name} for name in ("A1_random", "A2_greedy", "A0_full")]
+    assert _missing_algos(partial, competitors) == ["A0b_topk", "A3_beam", "A4_anneal",
+                                                    "A5_genetic", "A6_aco", "SEAS"]
+    complete = ([{"algorithm": name} for name in competitors]
+                + [{"algorithm": "A0_full"}, {"algorithm": "A0b_topk"}])
+    assert _missing_algos(complete, competitors) == []

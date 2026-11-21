@@ -38,7 +38,7 @@ ANALYZER_MODALITIES = (
     "survgc_f",
     "survpgc_f",
 )
-MULTIMODAL_MODALITIES = ("survgc_f", "survpgc_f")
+MULTIMODAL_MODALITIES = ("survgc_f", "survpc_f", "survpgc_f")
 MULTIMODAL_STUDIES = (
     "tcga_brca",
     "tcga_coad",

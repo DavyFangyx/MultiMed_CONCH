@@ -97,11 +97,13 @@ DEFAULT_MODALITIES = (
     "snn_clinic_flatten",
     "clinic_cox",
     "survgc_f",
+    "survpc_f",
     "survpgc_f",
 )
 Q_COLUMNS = [
     "study",
     "scheme",
+    "encoding",
     "modality",
     "fold",
     "ibs",
@@ -796,6 +798,7 @@ def make_q_row(
     *,
     study: str,
     scheme: str,
+    encoding: str,
     modality: str,
     fold: int,
     metrics: dict,
@@ -807,6 +810,7 @@ def make_q_row(
     return {
         "study": study,
         "scheme": scheme,
+        "encoding": encoding,
         "modality": modality,
         "fold": int(fold),
         "ibs": _csv_value(float(metrics["ibs"])),
@@ -1238,13 +1242,14 @@ def _abs_paths(values: Sequence[str]) -> list[Path]:
 
 
 def merge_rows(existing: Sequence[dict], new: Sequence[dict]) -> tuple[list[dict], int, int]:
-    """Merge `new` rows into `existing` keyed by (study, scheme, modality, fold).
+    """Merge `new` rows into `existing` keyed by (study, scheme, encoding, modality, fold).
 
     Existing order is preserved; a new row replaces any existing row with the
     same key (so re-running a fold never duplicates it).  Returns
     (merged, n_replaced, n_appended).
     """
-    key = lambda row: (row["study"], row["scheme"], row["modality"], str(row["fold"]))  # noqa: E731
+    key = lambda row: (row["study"], row["scheme"], row.get("encoding", "prompt"),  # noqa: E731
+                       row["modality"], str(row["fold"]))
     merged = list(existing)
     index = {key(row): pos for pos, row in enumerate(merged)}
     n_replaced = n_appended = 0
@@ -1328,6 +1333,8 @@ def recompute(
             row = make_q_row(
                 study=ref.study,
                 scheme=ref.scheme,
+                encoding=("onehot" if any(part in ("E_time", "E_field") for part in ref.conf_dir.parts)
+                          else "prompt"),
                 modality=ref.modality,
                 fold=fold,
                 metrics=metrics,

@@ -9,7 +9,7 @@ WSI filter 按 slide_id 匹配 → kept=0(多模态 conf 被 park 的直接原�
      slide_id = stem + ".svs";case_id = stem 前 12 位(TCGA barcode)。
   2. 按 case_id 左连接本地 case 级 metadata,取 label 各列;case 不在本地表的
      slide 丢弃(P 目录比旧 metadata 新时会出现,如 kirc)。
-  3. rna_file_name 置空(survgc_f/survpgc_f 训练不使用该列)。
+  3. rna_file_name 置空(survgc_f/survpc_f/survpgc_f 训练不使用该列)。
 
 输出 metadata_slide/{study}.csv,与 case 级表分离存放;多模态 conf 解 park 时
 显式设置 LABEL_FILE_PATH 指向这里即可(registry 默认仍用 case 级表,clinic-only
@@ -66,7 +66,7 @@ def build_slide_table(
                 "censorship": first.get("censorship"),
                 "is_female": first.get("is_female"),
                 "oncotree_code": first.get("oncotree_code"),
-                "rna_file_name": "",  # survgc_f/survpgc_f 不使用;hgcn native 需要时再回填
+                "rna_file_name": "",  # survgc_f/survpc_f/survpgc_f 不使用;hgcn native 需要时再回填
             }
         )
     table = pd.DataFrame(rows)

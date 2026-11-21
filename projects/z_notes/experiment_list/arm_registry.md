@@ -123,10 +123,15 @@ Test_5 换 E 轴时,编码器被 E 轴值覆盖(如 baseline D-向量)——那�
 
 | 子检查 | 换的轴 | 重复的臂对 | 备注 |
 |---|---|---|---|
-| `E_time` | E→onehot_ordinary | {`report`, `deleak`}(时间轴链对照,work 方案集 × onehot bank) | 历史产物基于已删 apipe 编码,重建批次见下 |
+| `E_time` | E→onehot_ordinary | {`report`, `deleak`}(时间轴链对照,work 方案集 × onehot bank)+ `reach_raw`(第三臂对时间侧) | 历史产物基于已删 apipe 编码,重建批次见下 |
 | `E_field` | E→onehot_ordinary | {`deleak`, `reach`}(字段轴链对照) | |
-| `M_time` | M→snn / survgc_f / survpgc_f | {`report`, `deleak`}(时间轴链对照,work 方案集 × text) | 历史产物同上 |
-| `M_field` | M→clinic_cox | {`deleak`, `reach`}(字段轴链对照) | |
+| `M_time` | M→snn / survgc_f / survpc_f / survpgc_f | {`report`, `deleak`}(时间轴链对照,work 方案集 × text)+ {`reach`, `reach_raw`}(2026-10-18 拍板:M 轴全模型 × 全 F × 全 T 格) | 历史产物同上;reach 在 COAD/KIRP 缺搜索产物自动 skip |
+| `M_field` | M→clinic_cox | {`deleak`, `reach`}(字段轴链对照)+ `reach_raw`(第三臂对时间侧) | |
+
+**第三臂对 {`reach_raw`, `reach`}**(2026-10-15 用户拍板补):Test_4 档 4 的保护——
+贪婪字段上的时间效应(reach_raw − reach)不由 {report, deleak}(工作字段时间效应)与
+{deleak, reach}(lm0 字段效应)代数推出。reach_raw 落 E_time(onehot×mlp)/ M_field(cox),
+reach 复用 E_field / M_field 既有行;基线(mlp)reach_raw = paper_raw 表 greedy_raw 行。
 
 Q 轴(IBS / AUC@24/60 / IPCW)不是臂对,是离线指标电池,覆盖全部臂结果。
 

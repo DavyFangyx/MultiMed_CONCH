@@ -93,6 +93,8 @@ python scripts/check_search_labels.py
 输入是**原始文件**(`ClinicDatasets/gdc_clinical/raw_json/{ds}.json`)与 t_write 另册,
 label CSV 重建后供全链消费;不训练、不用 GPU;产物落 `Clinic_Analyzer/data/splits/` 与 `rawdata_stats/`。
 
+**外部数据依赖表 → [`data_dependencies.md`](data_dependencies.md)**:三模态(P/G/C)本体在仓库外、软链接入,开跑前核对。
+
 ```bash
 # ⓪a label 重建(可选):t_write 另册 + 原始 JSON → 生存结局表;规则0 先删坏行
 #    (gt≤0 全局剔除,cohort_rules §0.1)。只写 label/clinical CSV,不生成 split。
@@ -257,12 +259,6 @@ python3 results_display/scripts/Test_2b_summarize.py                # Test_2b �
 python3 results_display/scripts/Test_3_arms_summarize.py --arm deleak
 python3 results_display/scripts/Test_3_arms_summarize.py --arm reach
 python scripts/Test_3_compare.py --all                              # 两臂 Δc + 遗漏字段
-python3 results_display/scripts/Test_5_summarize.py --sub all       # Test_5 四子检查 → 表
-nice -n 10 /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python \
-    results_display/scripts/Test_5_q_recompute.py \
-    --results-root results/Test_5_invariance --out /tmp/test_5_q_metrics.csv --merge
-python scripts/run_bakeoff_report.py --results-root results/Test_6_search/prompt \
-    --extra-roots results/greedy_lm0/search --budget_cap 500
 ```
 
 **产物落点**:
@@ -292,9 +288,19 @@ python results_display/scripts/Test_1b_dataset_cindex.py
 python results_display/scripts/Test_2b_delta_report.py
 # Test_4 四档表(同阶段 3c;可在此重跑)
 python results_display/scripts/Test_4_four_tiers.py
+# Test_5 三轴报表:先汇总表 + Q 重算,再分轴生成图/表(全只读、幂等;Q 重算用 SurvPGC env,--quiet 只打印汇总)
+python3 results_display/scripts/Test_5_summarize.py --sub all      # 表 → results/Test_5_invariance/{子检查}/cindex.csv
+nice -n 10 /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python \
+    results_display/scripts/Test_5_q_recompute.py \
+    --results-root results/Test_5_invariance --merge --quiet
+python3 results_display/scripts/Test_5_E_encoding.py               # E 轴:编码不变性 → Test_5_invariance/E/
+python3 results_display/scripts/Test_5_M_models.py                 # M 轴:模型不变性 → Test_5_invariance/M/
+python3 results_display/scripts/Test_5_Q_metrics.py                # Q 轴:指标不变性 → Test_5_invariance/Q/
+# Test_6 搜索 bakeoff 汇总(cap 从结果目录名自动识别,根下有多个 cap 目录时一次跑完)
+conda run -n conch python3 scripts/exp_queue.py report --arm test_6_search
 ```
 
-- **产物**:`results_display/Test_1a_field_level/`、`Test_1b_dataset_cindex/`、`Test_2b_delta/`、`Test_4_four_tiers/`
+- **产物**:`results_display/Test_1a_field_level/`、`Test_1b_dataset_cindex/`、`Test_2b_delta/`、`Test_4_four_tiers/`、`Test_5_invariance/`(E/ M/ Q/ 三轴子目录 + q_metrics.csv)、`Test_6_search/`(cap 分目录,decision.json)
   (文件前缀角色 `Main_`/`Appx_`/`Raw_`/`Meta_`;每目录 README.md 有逐文件含义)。
 - 依赖:各脚本只读 `results/` 与 `rawdata_stats/`,上游阶段未落盘时会报缺件——先补上游再跑本阶段。
 

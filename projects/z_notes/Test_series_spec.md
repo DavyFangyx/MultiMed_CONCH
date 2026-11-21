@@ -333,14 +333,18 @@ Test_5 = 一个命题（不变性）：**两条链（时间轴链 / 字段轴链
 
 | 子检查 | 换的轴 | 重复什么 | 范围（14 主集） | 新 confs（估计） |
 |---|---|---|---|---|
-| E_time | E→onehot_ordinary（本轮）；E→hgcn_clinic（编码先落地，评估臂待 HGCN 模型接入后补跑） | 时间轴链臂对 {`report`（mask 关）/`deleak`（lm0）}，字段集、模板、划分全同 | 60 绑定 combos × 2 臂 × 2 编码 | ≈240（本轮 ≈120） |
+| E_time | E→onehot_ordinary（本轮）；E→hgcn_clinic（编码先落地，评估臂待 HGCN 模型接入后补跑） | 时间轴链臂对 {`report`（mask 关）/`deleak`（lm0）}，字段集、模板、划分全同；+ `reach_raw`（第三臂对时间侧，2026-10-15 拍板） | 60 绑定 combos × 2 臂 × 2 编码 + 14 reach_raw | ≈240（本轮 ≈120 + 14） |
 | E_field | E→onehot_ordinary（本轮）；E→hgcn_clinic（同上，待模型） | 字段轴链臂对 {`deleak`/`reach`}（固定字段组合重评，不重跑贪婪搜索） | 14 主集 × (4 deleak + 1 reach) | ≈70（本轮 ≈35） |
-| M_time | M→snn_clinic_flatten；M→survgc_f/survpgc_f | 时间轴链臂对 {`report`/`deleak`}（prompt 复用既有编码产物） | 60 × 2 臂 × snn；3 多模态主集（BRCA/LIHC/KIRC）× 绑定 × 2 臂 × 2 模型 | ≈120 + ≈56（默认 parked） |
-| M_field | M→clinic_cox | 字段轴链臂对 {`deleak`/`reach`}（prompt 复用） | 14 主集 × (4 deleak + 1 reach) | ≈70 |
+| M_time | M→snn_clinic_flatten；M→survgc_f/survpc_f/survpgc_f | 时间轴链臂对 {`report`/`deleak`}（prompt 复用既有编码产物）+ {`reach`/`reach_raw`}（2026-10-18 拍板：M 轴全模型 × 全 F × 全 T 格） | 60 × 2 臂 × snn；registry 多模态 5 集（BRCA/COAD/KIRC/KIRP/LIHC）× 绑定 × 2 臂 × 3 模型；reach/reach_raw = 14 主集 × snn × 2T + 3 有搜索产物主集 × 3 多模态 × 2T | ≈120 + ≈240 + ≈46 |
+| M_field | M→clinic_cox | 字段轴链臂对 {`deleak`/`reach`}（prompt 复用）；+ `reach_raw`（第三臂对时间侧，2026-10-15 拍板） | 14 主集 × (4 deleak + 1 reach) + 14 reach_raw | ≈70 + 14 |
 
-**本轮合计 ≈436 confs**（prompt 臂全部复用 Test_2b/Test_3 既有产物，零新增）；hgcn 评估臂 ≈190 confs 待模型接入后补跑，全量 ≈626。
+**第三臂对 {`reach_raw`, `reach`}**（2026-10-15 用户拍板补）：Test_4 档 4 的保护——贪婪字段上的
+时间效应（reach_raw − reach）不由 {report, deleak} 与 {deleak, reach} 代数推出；reach_raw 落
+E_time（onehot×mlp）/ M_field（cox），reach 复用 E_field / M_field 既有行。
 
-- **多模态子集（用户确认 2026-10-03；2026-10-12 随 KIRC 回归主集更新）** = 数据集分档协议 14 主集 ∩ registry 多模态 5 数据集 = **BRCA / LIHC / KIRC**（KIRC 175 回归；COAD 95 出主集；KIRP 44 事件被排除）。survgc_f / survpgc_f 只在这 3 个数据集上跑。
+**本轮合计 ≈464 confs**（prompt 臂全部复用 Test_2b/Test_3 既有产物，零新增）；hgcn 评估臂 ≈190 confs 待模型接入后补跑，全量 ≈654。
+
+- **多模态子集（用户确认 2026-10-03；2026-10-15 用户拍板改为固定 registry 5 集、不按主集筛）** = **BRCA / COAD / KIRC / KIRP / LIHC**（registry 多模态 5 数据集；COAD 95 事件、KIRP 44 事件不按主集门槛排除，Test_5 四子检查名单 = 14 主集 ∪ {COAD, KIRP}）。survgc_f / survpc_f / survpgc_f 在这 5 个数据集上跑，label = slide 级 metadata_slide 表（landmark 派生同口径）。
 
 ### 8bis.3 HGCN：编码先落地、模型暂不接入（用户指令 2026-10-03）
 
@@ -359,7 +363,7 @@ Clinic_Analyzer 现有 `utils/core_utils.py::_calculate_metrics`（:535-617）6 
 
 - 控制变量审计：每 conf 唯一差异 = 被换轴；重跑 diff=0。
 - 统计口径：方向一致率（Test_2b 的 10/15 同款）+ paired Wilcoxon（Test_3 sig_stop 同款）。
-- 产物：`results/Test_5_invariance/{E_time,E_field,M_time,M_field}/`、`results_display/Test_5_invariance/`（每子检查对照表 + Q 四指标并排表 + 2×3 不变性矩阵收口）；命名全程 `test_5_{子检查}`（configs / results / results_display）。
+- 产物：`results/Test_5_invariance/{E_time,E_field,M_time,M_field}/`、`results_display/Test_5_invariance/`（Main_invariance_matrix 3 链 × 3 轴收口 + Main_topk_overlap + E/M/Q 分轴链 Δ 配对头条图/表 + Appx 水平对照 + Meta 数据源审计；口径 = 链 Δ 配对，非水平对照，2026-10-15 拍板）；命名全程 `test_5_{子检查}`（configs / results / results_display）。
 
 ## 9. Git 提交协议
 
