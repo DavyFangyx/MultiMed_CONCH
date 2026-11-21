@@ -213,7 +213,7 @@ activate_conda_if_needed
 require_command "$PYTHON_BIN"
 
 STUDY_SUBTYPE="${STUDY#tcga_}"
-SURVPGC_ROOT="${SURVPGC_ROOT:-/data/fangyuxuan/projects/medical_dl/SurvPGC_github_init}"
+SURVPGC_ROOT="${SURVPGC_ROOT:-../../../../SurvPGC_github_init}"
 CLINIC_OUTPUT_ROOT="${CLINIC_OUTPUT_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)/outputs}"
 ANALYZER_DATA_ROOT="${ANALYZER_DATA_ROOT:-$SCRIPT_DIR/data}"
 CLINIC_DISPLAY_NAME="$("$PYTHON_BIN" -c 'from dataset_deployment.registry import get_dataset_config; import sys; print(get_dataset_config(sys.argv[1]).display_name)' "$STUDY")"

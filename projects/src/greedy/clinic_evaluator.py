@@ -4,14 +4,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from common.paths import PROJECT_ROOT, dataset_greedy_dir, encoding_and_landmark_tag_from_path, experiment_from_path, require_landmark_tag, validate_encoding
+from common.paths import (
+    PROJECT_ROOT,
+    conda_env_python,
+    dataset_greedy_dir,
+    encoding_and_landmark_tag_from_path,
+    experiment_from_path,
+    require_landmark_tag,
+    validate_encoding,
+)
 
 from .clinic import evaluate_clinic_dir
 from .data import load_field_bank
 from .embeddings import materialize_subset_embeddings_with_python, subset_embedding_dir, subset_scheme_name
 
-DEFAULT_CONCH_PYTHON = Path("/data/fangyuxuan/miniconda3/envs/conch/bin/python")
-DEFAULT_SURVPGC_PYTHON = Path("/data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python")
+DEFAULT_CONCH_PYTHON = conda_env_python("conch", "CONCH_PYTHON")
+DEFAULT_SURVPGC_PYTHON = conda_env_python("SurvPGC", "SURVPGC_PYTHON")
 
 
 class ClinicSubsetEvaluator:

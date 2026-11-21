@@ -42,7 +42,7 @@ for _p in (ROOT, ROOT / "src", ROOT / "scripts"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from common.paths import LANDMARK_OFF_TAG, config_family_dir, test_results_dir  # noqa: E402
+from common.paths import LANDMARK_OFF_TAG, conda_env_python, config_family_dir, test_results_dir  # noqa: E402
 
 SCRIPTS = ROOT / "scripts"
 OUTPUTS = ROOT / "outputs"
@@ -481,8 +481,7 @@ def cmd_uni_bank(arm: Arm, opts) -> int:
 
     GPU 由调用方 CUDA_VISIBLE_DEVICES 控制(库内不再覆写)。
     """
-    conch_python = os.environ.get("CONCH_PYTHON",
-                                  "/data/fangyuxuan/miniconda3/envs/conch/bin/python")
+    conch_python = str(conda_env_python("conch", "CONCH_PYTHON"))
     argv = [str(SCRIPTS / arm.extras["bank_script"]), "--dataset", "all"]
     print(f"[{arm.tag}] bank build: {conch_python} {' '.join(argv)}", flush=True)
     return subprocess.call([conch_python, *argv], cwd=str(ROOT))
@@ -1337,10 +1336,13 @@ def cmd_run(opts) -> int:
         # 补位式认领:完成一个立即认领下一个,保持 n_conf 在飞。
         # (不能整批等全部完成再认领——慢 conf 会把整批拖住,running 掉到个位数,
         #  队列看着像卡死。2026-10-14 修。)
-        while len(futures) < n_conf:
+        claimed = []
+        while len(futures) + len(claimed) < n_conf:
             path = claim(root, "")
             if path is None:
                 break
+            claimed.append(path)
+        for path in claimed:
             futures[pool.submit(_run_conf, path, RUN_FIELD_TARGET)] = path
         if futures:
             # 带超时等完成(interval 秒):超时也回到补位——空位随下轮顶部补满。

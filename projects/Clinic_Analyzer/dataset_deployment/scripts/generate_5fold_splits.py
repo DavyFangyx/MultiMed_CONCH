@@ -150,18 +150,19 @@ def generate_splits_from_label(study: str, n_splits: int = 5, seed: int = 1) -> 
         summary.update(extra)
     split_dir = ANALYZER_DATA_ROOT / "splits" / "5foldcv" / config.study
     split_dir.mkdir(parents=True, exist_ok=True)
+    relative_split_dir = split_dir.relative_to(ANALYZER_ROOT)
     case_ids = metadata_df["case_id"].astype(str).tolist()
     status = "ok"
     if len(case_ids) < n_splits:
         for fold in range(n_splits):
             (split_dir / f"splits_{fold}.csv").unlink(missing_ok=True)
         status = "insufficient_eligible_cases"
-        return {"folds": n_splits, "output": str(split_dir), "status": status, **summary}
+        return {"folds": n_splits, "output": str(relative_split_dir), "status": status, **summary}
     folds = build_stratified_folds(metadata_df, n_splits=n_splits, seed=seed)
     for fold, val_ids in enumerate(folds):
         train_ids = [case_id for idx, fold_cases in enumerate(folds) if idx != fold for case_id in fold_cases]
         save_split_csv(train_ids, val_ids, split_dir / f"splits_{fold}.csv")
-    return {"folds": n_splits, "output": str(split_dir), "status": status, **summary}
+    return {"folds": n_splits, "output": str(relative_split_dir), "status": status, **summary}
 
 
 def parse_args() -> argparse.Namespace:

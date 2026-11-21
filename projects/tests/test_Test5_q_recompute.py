@@ -16,7 +16,7 @@
 环境：需要 sksurv + torch（SurvPGC env）；base 环境整体 skip 不产生假失败。
 运行：
   PYTHONPATH=/tmp/s10a_pytest_env \
-    /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python -m pytest tests/test_Test5_q_recompute.py -q
+    python -m pytest tests/test_Test5_q_recompute.py -q
 """
 
 from __future__ import annotations

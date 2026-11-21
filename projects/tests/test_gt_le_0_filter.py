@@ -7,9 +7,9 @@ SurvivalDatasetFactory._drop_nonpositive_time_labels,读 label 后即过滤,
 NaN 时间保留(镜像 src/manual_pipeline/landmark_labels.py 的 NaN 保留约定)。
 
 运行方式(本文件需要 torch,SurvPGC 环境):
-    /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python tests/test_gt_le_0_filter.py
+    python tests/test_gt_le_0_filter.py
 或装 pytest 后:
-    /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python -m pytest tests/test_gt_le_0_filter.py
+    python -m pytest tests/test_gt_le_0_filter.py
 无 torch 环境(pytest 收集)自动 skip。
 """
 

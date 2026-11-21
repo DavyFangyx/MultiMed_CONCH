@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from pathlib import Path
 
 
@@ -40,6 +42,22 @@ RAWDATA_STATS_ROOT = PROJECT_ROOT / "rawdata_stats"
 RAWDATA_STATS_SHARED_DIR = RAWDATA_STATS_ROOT / "_shared"
 RESULTS_ROOT = PROJECT_ROOT / "results"
 RESULTS_DISPLAY_ROOT = PROJECT_ROOT / "results_display"
+
+
+def conda_env_python(env_name: str, override_var: str) -> Path:
+    override = os.environ.get(override_var)
+    if override:
+        return Path(override).expanduser()
+
+    current_python = Path(sys.executable).resolve()
+    conda_exe = os.environ.get("CONDA_EXE")
+    if conda_exe:
+        conda_root = Path(conda_exe).expanduser().resolve().parents[1]
+    else:
+        env_or_root = current_python.parent.parent
+        conda_root = env_or_root.parent.parent if env_or_root.parent.name == "envs" else env_or_root
+    candidate = conda_root / "envs" / env_name / "bin" / "python"
+    return candidate if candidate.is_file() else current_python
 
 
 # ---- Test 系列命名公约(z_notes/experiment_list/naming_convention.md) ----

@@ -11,6 +11,7 @@ import torch
 
 from dataset_deployment.registry import (
     ANALYZER_DATA_ROOT,
+    CLINIC_OUTPUT_ROOT,
     get_dataset_config,
     list_enabled_studies,
 )
@@ -32,9 +33,7 @@ HGCN_CLINIC_PKL_NAMES = (
     "x_cli.pkl",
     "edge_index_cli.pkl",
 )
-A_PIPELINE_OUTPUT_ROOT = Path(
-    "/data/fangyuxuan/projects/medical_dl/trident_project/CONCH-main/projects/outputs"
-)
+A_PIPELINE_OUTPUT_ROOT = CLINIC_OUTPUT_ROOT
 T_IMG_FEA_NAME = "t_img_fea.pkl"
 T_RNA_FEA_NAME = "t_rna_fea.pkl"
 DEFAULT_WSI_EXPERIMENT = HGCN_WSI_EXPERIMENT

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import re
 from pathlib import Path
 
@@ -32,9 +33,11 @@ HGCN_STUDIES = {
 }
 HGCN_DISPLAY = "BRCA, COAD, KICH, KIRC, KIRP, LIHC, PRAD, READ, STAD"
 
-SURVPGC_ROOT = Path("/data/fangyuxuan/projects/medical_dl/SurvPGC_github_init")
 PROJECTS_ROOT = Path(__file__).resolve().parents[2]
 ANALYZER_ROOT = Path(__file__).resolve().parents[1]
+SURVPGC_ROOT = Path(
+    os.environ.get("SURVPGC_ROOT", PROJECTS_ROOT.parents[2] / "SurvPGC_github_init")
+).expanduser()
 CLINIC_OUTPUT_ROOT = PROJECTS_ROOT / "outputs"
 ANALYZER_DATA_ROOT = ANALYZER_ROOT / "data"
 ANALYZER_SPLIT_ROOT = ANALYZER_DATA_ROOT / "splits"

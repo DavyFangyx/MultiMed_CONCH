@@ -11,6 +11,7 @@ import pandas as pd
 
 from common.paths import (
     RESULTS_ROOT,
+    conda_env_python,
     encoding_and_landmark_tag_from_path,
     experiment_from_path,
     result_experiment_name,
@@ -27,7 +28,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ANALYZER_DIR = PROJECT_ROOT / "Clinic_Analyzer"
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results"
 LEGACY_ANALYZER_RESULTS_DIR = DEFAULT_ANALYZER_DIR / "results"
-DEFAULT_SURVPGC_PYTHON = Path("/data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python")
+DEFAULT_SURVPGC_PYTHON = conda_env_python("SurvPGC", "SURVPGC_PYTHON")
 
 ANALYZER_MODALITIES = (
     "mlp_clinic_mean",

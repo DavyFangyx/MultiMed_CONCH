@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-PROJ = Path("/data/fangyuxuan/projects/medical_dl/trident_project/CONCH-main/projects")
+PROJ = Path(__file__).resolve().parents[1]
 for _path in (PROJ, PROJ / "src"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))

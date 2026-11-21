@@ -19,7 +19,7 @@ utils/survival_metrics.py 的 vendored 快照；2026-10-06 解耦后不再读 PG
 base 3.13 环境没有 sksurv，本文件整体 skip（不产生假失败）。
 运行（pytest 仅在 base 环境里，故借 PYTHONPATH 注入）：
   PYTHONPATH=/tmp/s10a_pytest_env \
-    /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python -m pytest tests/test_survival_metrics.py -q
+    python -m pytest tests/test_survival_metrics.py -q
 """
 
 from __future__ import annotations

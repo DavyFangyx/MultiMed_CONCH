@@ -41,7 +41,7 @@ rows are marked source=pkl_recompute_cox_online.  Rows that already pass the
 self-check are untouched.
 
 Usage (SurvPGC env):
-  /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python \
+  python \
     results_display/scripts/Test_5_q_recompute.py \
     --results-root results/paper_lm0 --limit 3 --folds 0,1
 

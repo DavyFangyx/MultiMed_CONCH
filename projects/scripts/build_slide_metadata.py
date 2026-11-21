@@ -19,13 +19,16 @@ WSI filter 按 slide_id 匹配 → kept=0(多模态 conf 被 park 的直接原�
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SURVPGC_ROOT = Path("/data/fangyuxuan/projects/medical_dl/SurvPGC_github_init")
+DEFAULT_SURVPGC_ROOT = Path(
+    os.environ.get("SURVPGC_ROOT", PROJECT_ROOT.parents[2] / "SurvPGC_github_init")
+).expanduser()
 DEFAULT_LABEL_ROOT = PROJECT_ROOT / "Clinic_Analyzer" / "data" / "datasets_csv" / "metadata"
 DEFAULT_OUT_ROOT = PROJECT_ROOT / "Clinic_Analyzer" / "data" / "datasets_csv" / "metadata_slide"
 MULTIMODAL_STUDIES = ("tcga_brca", "tcga_coad", "tcga_kirc", "tcga_kirp", "tcga_lihc")

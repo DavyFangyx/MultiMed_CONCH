@@ -14,13 +14,23 @@ DATASET_ALIASES = {
 
 
 def load_dataset_configs(config_path: str) -> dict:
-    path = Path(config_path)
+    path = Path(config_path).expanduser().resolve()
     if not path.exists():
         raise FileNotFoundError(f"数据集配置不存在: {path}")
     with open(path, "r", encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError(f"数据集配置必须是 JSON object: {path}")
+    for config in data.values():
+        if not isinstance(config, dict) or not config.get("clinic_files"):
+            continue
+        resolved_files = []
+        for raw_path in config["clinic_files"]:
+            file_path = Path(raw_path).expanduser()
+            resolved_files.append(
+                str(file_path if file_path.is_absolute() else (path.parent / file_path).resolve())
+            )
+        config["clinic_files"] = resolved_files
     return data
 
 
