@@ -9,7 +9,11 @@ __pycache__/
 *.png
 
 # Generated process / result artifacts
+# 原则:只跟踪代码、实验口径定义(splits/templates/datasets.json)和文档;
+# 一切运行产物与数据都不进 git,各机器本地自有(L40 本地生成,A100 本地生成或挂载 L40)。
+# 不带结尾 "/" 的条目同时匹配目录与软链接(A100 上这些位置是指向 L40 挂载的软链接)。
 outputs/**
+outputs_pgc
 outputs_pgc/**
 results/**
 results_display/**
@@ -48,7 +52,11 @@ results_display/Test_*/scripts/__pycache__/
 templates/field_bank/
 templates/field_bank/**
 # Downloaded raw clinical dumps; ignore folders, not *.txt
-ClinicDatasets/gdc_clinical/biotab/
-ClinicDatasets/gdc_clinical/raw_json/
+# (无结尾 "/":A100 上它们是软链接,带 "/" 的规则匹配不到软链接)
+# 原始数据一律不进 git:由 L40 统一提供,A100 通过挂载读取。
+ClinicDatasets/msk_chord_2024
+ClinicDatasets/gdc_clinical/biotab
+ClinicDatasets/gdc_clinical/raw_json
+ClinicDatasets/gdc_clinical/field_tables
 *.pid
 outputs_pgc_bak*/

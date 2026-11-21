@@ -25,3 +25,17 @@
 __pycache__/
 *.py[cod]
 !.gitignore
+
+# ---- 过程产物(显式声明,不依赖上面的 "*" 兜底;各机器各自产生,互不同步)----
+# 队列状态:enqueue/run 过程中产生,换机器无意义
+/configs/queue
+/configs/running
+/configs/done
+/configs/failed
+/configs/retry_state.json
+# 数据入口:L40 是真实目录,A100 是指向 L40 挂载的软链接;数据不进 git
+/datasets_csv
+/data/datasets_csv
+# 运行日志与结果
+/logs
+/results

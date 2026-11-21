@@ -1,0 +1,17 @@
+# CONCH-main 仓库根(projects/ 与 Clinic_Analyzer/ 各有自己的 .gitignore,管各自目录)。
+# 原则:只跟踪代码、实验口径定义和文档;安装/运行产生的东西各机器自有,不进 git。
+
+# Python 缓存与安装产物(pip install -e 会生成 conch.egg-info)
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# 测试 / 编辑器 / 智能体工具的本机目录
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.claude/
+.codex/
+.agents/
