@@ -33,7 +33,7 @@ landmark-first 字段准入（规格 §5bis.1，2026-10-05）：
   - 头条统计、Main_ 图、字段排名、influential 清单、Raw 矩阵、Meta 头条数字只在准入集上计算；
     被排除字段单独出 Appx_excluded_fields.csv；Appx_field_delta.csv 仍含全部行。
 
-输出（默认 results_display/Test_1a_field_level/；gitignore 产物，不入库）：
+输出（默认 results_display/Exp04_time/time02_single_field/；gitignore 产物，不入库）：
   文件角色前缀（z_notes/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
   Appx_ = 附录（明细/主表补充）、Raw_ = 原始矩阵、Meta_ = 元数据与审计；本目录平铺，无子目录。
   Main_mask_group_delta.png      Δc 分组（取值未改动 = 噪声本底 vs 被 mask 改动）——唯一主结论
@@ -96,8 +96,8 @@ DEFAULT_OFF_ROOT = (
     REPO_ROOT / "results" / "single_raw" / "univariate" / "prompt" / LANDMARK_OFF_TAG
 )
 DEFAULT_EVENT_SUMMARY = REPO_ROOT / "rawdata_stats" / "_shared" / "event_summary.csv"
-DEFAULT_LEAK_ROOT = test_results_dir("Test_2a_leak_audit")
-DEFAULT_OUT_DIR = REPO_ROOT / "results_display" / "Test_1a_field_level"
+DEFAULT_LEAK_ROOT = test_results_dir("leak_audit")
+DEFAULT_OUT_DIR = REPO_ROOT / "results_display" / 'Exp04_time/time02_single_field'
 DEFAULT_RAW_STATS_ROOT = REPO_ROOT / "rawdata_stats"
 DEFAULT_T0_STATS_TAG = "landmark_0"  # landmark-first 统计目录(rawdata_stats/{ds}/landmark_0/field_stats.csv)
 DEFAULT_T0_FILTER_SUFFIX = ""  # 扶正后筛选产物即现行 landmark_0/;历史 t0stats 后缀仅作显式覆盖用
@@ -220,18 +220,10 @@ def load_t0_filter_exclusions(path: Path) -> dict[str, dict]:
 
 
 def main_datasets(events: dict[str, dict]) -> list[str]:
-    """R13 主集:label 患者集有效事件 >= 100 的 TCGA 数据集(2026-10-09 口径,
-    n_event_label 优先,旧产物无该列时回退 raw n_event;Test_0 已退役)。"""
-    for key in ("n_event_label", "n_event"):
-        table = {}
-        for name, row in events.items():
-            if str(name).startswith(("TCGA-", "TCGA_")) and str(row.get(key) or "").strip():
-                table.setdefault(name, int(float(row[key])))
-        if table:
-            break
-    if not table:
-        raise FileNotFoundError("no n_event source (event_summary)")
-    return sorted(name for name, n in table.items() if int(n) >= MIN_EVENT)
+    """与本轮队列共用 OS 标签有效事件数派生的主集，不回退旧 raw 计数。"""
+    from common.patient_set import main_datasets_by_label_events
+
+    return main_datasets_by_label_events(threshold=MIN_EVENT)
 
 
 def read_field_rows(path: Path) -> list[dict]:

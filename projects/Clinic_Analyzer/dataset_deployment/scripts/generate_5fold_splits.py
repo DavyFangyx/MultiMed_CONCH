@@ -46,10 +46,10 @@ def resolve_studies(study: str | None, run_all: bool) -> list[str]:
     return list_enabled_studies()
 
 
-def load_label(config) -> pd.DataFrame:
-    path = ANALYZER_DATA_ROOT / config.metadata_csv
+def load_label(config, label_path: Path | None = None) -> pd.DataFrame:
+    path = Path(label_path) if label_path else ANALYZER_DATA_ROOT / config.metadata_csv
     if not path.exists():
-        raise FileNotFoundError(f"现行 label metadata 不存在: {path}(先跑 rebuild_labels.py --all)")
+        raise FileNotFoundError(f"label 文件不存在: {path}(先跑 rebuild_labels.py --all)")
     return pd.read_csv(path)
 
 
@@ -135,20 +135,30 @@ def filter_multimodal_complete_cases(study: str, metadata_df: pd.DataFrame) -> t
     return filtered, extra
 
 
-def generate_splits_from_label(study: str, n_splits: int = 5, seed: int = 1) -> dict[str, object]:
+def generate_splits_from_label(
+    study: str,
+    n_splits: int = 5,
+    seed: int = 1,
+    label_path: Path | None = None,
+    out_dir: Path | None = None,
+    no_multimodal_filter: bool = False,
+) -> dict[str, object]:
     config = get_dataset_config(study)
-    metadata_df = load_label(config)
+    metadata_df = load_label(config, label_path)
     summary = {
         "study": study,
+        "label_source": str(label_path) if label_path else str(ANALYZER_DATA_ROOT / config.metadata_csv),
         "label_patients": int(metadata_df["case_id"].nunique()),
         "label_event_cases": int((metadata_df["censorship"] == 0).sum()),
         "label_censored_cases": int((metadata_df["censorship"] == 1).sum()),
         "eligibility_mode": "clinic_only",
     }
-    if study in MULTIMODAL_STUDIES:
+    # CDR 隔离 split(--no-multimodal-filter)不套 W∩C∩G∩RNA 完备过滤:
+    # 新标签患者集即 split 患者集,缺模态的病例由训练时按标签文件交集处理。
+    if study in MULTIMODAL_STUDIES and not no_multimodal_filter:
         metadata_df, extra = filter_multimodal_complete_cases(study, metadata_df)
         summary.update(extra)
-    split_dir = ANALYZER_DATA_ROOT / "splits" / "5foldcv" / config.study
+    split_dir = Path(out_dir) if out_dir else ANALYZER_DATA_ROOT / "splits" / "5foldcv" / config.study
     split_dir.mkdir(parents=True, exist_ok=True)
     relative_split_dir = split_dir.relative_to(ANALYZER_ROOT)
     case_ids = metadata_df["case_id"].astype(str).tolist()
@@ -171,20 +181,49 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--all", action="store_true", dest="run_all")
     parser.add_argument("--n-splits", type=int, default=5)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument(
+        "--label-file",
+        type=str,
+        default=None,
+        help="用指定 label CSV 代替现行 metadata 生成 split(隔离标签源,如 CDR-PFI 标签)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=str,
+        default=None,
+        help="split 输出目录;缺省沿用 data/splits/5foldcv/{study}",
+    )
+    parser.add_argument(
+        "--no-multimodal-filter",
+        action="store_true",
+        help="多模态癌种不做 W∩C∩G∩RNA 完备过滤(隔离标签源场景,如 CDR-PFI split)",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.label_file and args.run_all:
+        raise ValueError("--label-file 只支持单癌种(--study);--all 会串用同一份标签文件")
+    label_path = Path(args.label_file).expanduser().resolve() if args.label_file else None
+    out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else None
     summaries = []
     for study in resolve_studies(args.study, args.run_all):
         try:
-            result = generate_splits_from_label(study, n_splits=args.n_splits, seed=args.seed)
+            result = generate_splits_from_label(
+                study,
+                n_splits=args.n_splits,
+                seed=args.seed,
+                label_path=label_path,
+                out_dir=out_dir / study if out_dir else None,
+                no_multimodal_filter=args.no_multimodal_filter,
+            )
         except Exception as exc:
             result = {"study": study, "status": f"failed: {exc}"}
         summaries.append(result)
         print(result)
-    summary_path = ANALYZER_DATA_ROOT / "splits" / "5foldcv" / "summary.csv"
+    summary_dir = out_dir if out_dir else ANALYZER_DATA_ROOT / "splits" / "5foldcv"
+    summary_path = summary_dir / "summary.csv"
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(summaries).to_csv(summary_path, index=False)
     print(f"wrote {summary_path}")

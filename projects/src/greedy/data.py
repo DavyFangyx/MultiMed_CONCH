@@ -9,7 +9,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from common.patient_set import STUDY_BY_DISPLAY, display_to_study  # noqa: F401 (re-export)
+from common.patient_set import (
+    STUDY_BY_DISPLAY,
+    display_to_study,
+    endpoint_label_path,
+    endpoint_split_root,
+    validate_endpoint_for_dataset,
+)  # noqa: F401 (re-export)
 from common.paths import dataset_field_bank_dir, dataset_kept_fields_path, encoding_and_landmark_tag_from_path, require_landmark_tag, validate_encoding
 
 
@@ -17,22 +23,28 @@ DEFAULT_ANALYZER_SPLIT_ROOT = Path(__file__).resolve().parents[2] / "Clinic_Anal
 DEFAULT_ANALYZER_LABEL_ROOT = Path(__file__).resolve().parents[2] / "Clinic_Analyzer" / "data" / "datasets_csv" / "metadata"
 
 
-def default_label_file_for(dataset: str, label_file: Path | str | None = None) -> Path | None:
+def default_label_file_for(
+    dataset: str,
+    label_file: Path | str | None = None,
+    *,
+    endpoint: str | None = None,
+) -> Path | None:
     """搜索链路实际使用的默认 label 文件路径(与 load_survival_table 的默认分支一致)。
 
     不存在时返回 None,调用方在 cache key 中记 "missing"。用于把 label 内容哈希
     纳入评估缓存指纹(gt≤0 修复口径闸门)。
     """
+    endpoint = validate_endpoint_for_dataset(dataset, endpoint)
     if label_file:
         path = Path(label_file)
         return path if path.exists() else None
-    study = display_to_study(dataset)
-    local = DEFAULT_ANALYZER_LABEL_ROOT / f"{study}.csv"
+    local = endpoint_label_path(dataset, endpoint)
     return local if local.exists() else None
 
 
-def default_analyzer_split_dir(dataset: str) -> Path:
-    return DEFAULT_ANALYZER_SPLIT_ROOT / display_to_study(dataset)
+def default_analyzer_split_dir(dataset: str, *, endpoint: str | None = None) -> Path:
+    value = validate_endpoint_for_dataset(dataset, endpoint)
+    return endpoint_split_root(value) / display_to_study(dataset)
 
 
 def load_json(path: Path | str):
@@ -164,12 +176,18 @@ def load_patient_ids_from_field_bank(
     return []
 
 
-def load_survival_table(dataset: str, label_file: Path | str | None = None) -> pd.DataFrame:
+def load_survival_table(
+    dataset: str,
+    label_file: Path | str | None = None,
+    *,
+    endpoint: str | None = None,
+) -> pd.DataFrame:
     """读 label CSV（仅本地；2026-10-06 解耦后无 PGC 回退，缺失即报错）。"""
+    endpoint = validate_endpoint_for_dataset(dataset, endpoint)
     if label_file:
         path = Path(label_file)
     else:
-        path = DEFAULT_ANALYZER_LABEL_ROOT / f"{display_to_study(dataset)}.csv"
+        path = endpoint_label_path(dataset, endpoint)
     if not path.exists():
         raise FileNotFoundError(f"label file not found: {path}")
     df = pd.read_csv(path)
@@ -178,17 +196,34 @@ def load_survival_table(dataset: str, label_file: Path | str | None = None) -> p
     return df
 
 
-def load_events(dataset: str, patient_ids: list[str], label_file: Path | str | None = None) -> dict[str, int]:
-    df = load_survival_table(dataset, label_file=label_file)
+def load_events(
+    dataset: str,
+    patient_ids: list[str],
+    label_file: Path | str | None = None,
+    *,
+    endpoint: str | None = None,
+) -> dict[str, int]:
+    df = load_survival_table(dataset, label_file=label_file, endpoint=endpoint)
     if "censorship" not in df.columns:
-        return {pid: 0 for pid in patient_ids}
+        raise ValueError(f"label file for {dataset} has no censorship column")
     # SurvPGC: censorship=1 means censored, 0 means event.
     events = {}
     for _, row in df.iterrows():
         pid = str(row["case_id"])
-        censored = int(row["censorship"])
+        raw_censorship = pd.to_numeric(row["censorship"], errors="coerce")
+        if pd.isna(raw_censorship) or float(raw_censorship) not in (0.0, 1.0):
+            raise ValueError(
+                f"label file for {dataset} has invalid censorship for case {pid}: {row['censorship']!r}"
+            )
+        censored = int(raw_censorship)
         events[pid] = 0 if censored == 1 else 1
-    return {pid: int(events.get(pid, 0)) for pid in patient_ids}
+    missing = sorted(set(patient_ids) - set(events))
+    if missing:
+        raise ValueError(
+            f"label file for {dataset} is missing {len(missing)} requested patients; "
+            f"examples={missing[:5]}"
+        )
+    return {pid: int(events[pid]) for pid in patient_ids}
 
 
 def resolve_patient_set(
@@ -197,30 +232,24 @@ def resolve_patient_set(
     label_file: Path | str | None = None,
     encoding: str = "prompt",
     landmark_tag: str | None = None,
+    endpoint: str | None = None,
 ) -> tuple[list[str], dict[str, int]]:
     bank_ids = load_patient_ids_from_field_bank(
         dataset, field_bank_dir=field_bank_dir, encoding=encoding, landmark_tag=landmark_tag
     )
-    try:
-        labels = load_survival_table(dataset, label_file=label_file)
-        label_ids = unique_ids(labels["case_id"].tolist())
-    except FileNotFoundError:
-        labels = None
-        label_ids = []
+    labels = load_survival_table(dataset, label_file=label_file, endpoint=endpoint)
+    label_ids = unique_ids(labels["case_id"].tolist())
+    if not label_ids:
+        raise ValueError(f"label file for {dataset} contains no patients")
 
-    if bank_ids and label_ids:
+    if bank_ids:
         keep = unique_ids(pid for pid in bank_ids if pid in set(label_ids))
-    elif bank_ids:
-        keep = unique_ids(bank_ids)
     else:
         keep = unique_ids(label_ids)
     if not keep:
-        raise ValueError(f"no patients found for {dataset}")
+        raise ValueError(f"no patients found after label/bank intersection for {dataset}")
 
-    if labels is None:
-        events = {pid: 0 for pid in keep}
-    else:
-        events = load_events(dataset, keep, label_file=label_file)
+    events = load_events(dataset, keep, label_file=label_file, endpoint=endpoint)
     return keep, events
 
 

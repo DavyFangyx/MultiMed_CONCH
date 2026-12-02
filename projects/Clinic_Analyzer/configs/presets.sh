@@ -42,12 +42,24 @@ apply_preset() {
             MODEL="survpgc_f"
             RESULTS_SUBDIR="$MODEL"
             ;;
+        survpg_f)
+            MODEL="survpg_f"
+            RESULTS_SUBDIR="$MODEL"
+            ;;
         survpc_f)
             MODEL="survpc_f"
             RESULTS_SUBDIR="$MODEL"
             ;;
         survgc_f)
             MODEL="survgc_f"
+            RESULTS_SUBDIR="$MODEL"
+            ;;
+        survp_f)
+            MODEL="survp_f"
+            RESULTS_SUBDIR="$MODEL"
+            ;;
+        survg_f)
+            MODEL="survg_f"
             RESULTS_SUBDIR="$MODEL"
             ;;
 

@@ -13,6 +13,14 @@ from pathlib import Path
 from timeit import default_timer as timer
 
 from common.datasets import load_dataset_configs, resolve_dataset_names
+from common.patient_set import (
+    VALID_ENDPOINTS,
+    endpoint_label_path,
+    endpoint_for_dataset,
+    endpoint_results_root,
+    normalize_endpoint,
+    validate_endpoint_for_dataset,
+)
 from common.paths import (
     DEFAULT_DATASETS_CONFIG,
     LANDMARK_LABELS_DIR,
@@ -333,6 +341,12 @@ def make_parser() -> argparse.ArgumentParser:
         help="并行评字段，不是并行 fold。默认 8。",
     )
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--endpoint",
+        default="OS",
+        choices=list(VALID_ENDPOINTS),
+        help="生存终点配置；默认 OS。本轮 OS 主集不包含 8 个 PFI 癌种。",
+    )
     # 统一口径(2026-10-09 用户拍板):全链 max_epochs=12(见 selection/runner.py 同款注释)。
     parser.add_argument("--max_epochs", type=int, default=12)
     parser.add_argument("--conch_python", default=str(DEFAULT_CONCH_PYTHON))
@@ -346,12 +360,12 @@ def make_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _load_splits(args, dataset: str):
-    split_path = Path(args.splits) if args.splits else default_analyzer_split_dir(dataset)
+def _load_splits(args, dataset: str, endpoint: str = "OS"):
+    split_path = Path(args.splits) if args.splits else default_analyzer_split_dir(dataset, endpoint=endpoint)
     if not split_path.exists():
         raise FileNotFoundError(
             f"未找到本地 5-fold splits: {split_path}。"
-            "请确认 Clinic_Analyzer/data/splits/5foldcv 下对应 study 目录存在。"
+            "请确认对应 endpoint 的 Clinic_Analyzer/data/splits 目录存在。"
         )
     if not split_path.is_dir():
         raise ValueError(f"--splits 必须是含 splits_*.csv 的目录，收到: {split_path}")
@@ -431,6 +445,8 @@ def resolve_embeddings_root(args) -> Path:
 
 def resolve_results_root(args) -> Path | None:
     raw = getattr(args, "results_dir", None)
+    if not raw and getattr(args, "endpoint", "OS") == "PFI":
+        return endpoint_results_root("PFI")
     return Path(raw) if raw else None
 
 
@@ -450,17 +466,32 @@ def assert_field_bank_mask(field_bank_dir: Path, mask_state: str, index: dict | 
         )
 
 
-def resolve_univariate_label_file(args, split_dir: Path, tag: str) -> str | None:
+def resolve_univariate_label_file(
+    args,
+    split_dir: Path,
+    tag: str,
+    dataset: str | None = None,
+    endpoint: str | None = None,
+) -> str | None:
     """landmark 开启时强制使用 S4 派生的 {study}__landmark_{T}.csv（经典三要件风险集排除），
     保证 univariate 与 Test_1b 臂 B / 未来 Test_1c 同患者集。no_mask(landmark off)不用派生 label。"""
+    dataset = dataset or split_dir.name
+    endpoint = endpoint_for_dataset(dataset, endpoint)
     if getattr(args, "label_file", None):
         path = Path(args.label_file)
         if not path.exists():
             raise FileNotFoundError(f"--label_file 不存在: {path}")
         return str(path)
     if tag == LANDMARK_OFF_TAG:
-        return None
+        if endpoint == "OS":
+            return None
+        path = endpoint_label_path(dataset, endpoint)
+        if not path.exists():
+            raise FileNotFoundError(f"未找到 {endpoint} label: {path}")
+        return str(path)
     labels_dir = Path(getattr(args, "landmark_labels_dir", None) or "")
+    if endpoint != "OS":
+        labels_dir = endpoint_label_path(dataset, endpoint).parent
     candidate = labels_dir / f"{split_dir.name}__{tag}.csv"
     if not candidate.exists():
         raise FileNotFoundError(
@@ -477,7 +508,7 @@ def univariate_out_dir(args, dataset: str, encoding: str, landmark_tag: str, exp
     out_dir = resolve_cli_out_dir(args, default_dir, dataset, landmark_tag)
     if getattr(args, "out", None):
         out_dir = out_dir / modality  # 自定义 --out 不含 analyzer 层
-    elif getattr(args, "results_dir", None):
+    elif resolve_results_root(args) is not None:
         # --results_dir 是 results/ 的替身（F=single × T=raw 臂 = results/single_raw）：
         # 把 {results}/single_lm0/{univariate/...} 整体搬到 {results_dir}/ 下，
         # 与 analyzer 树（results_dir/univariate/.../{ds}/runs/...）同根对齐。
@@ -485,13 +516,16 @@ def univariate_out_dir(args, dataset: str, encoding: str, landmark_tag: str, exp
             rel = out_dir.relative_to(RESULTS_ROOT / "single_lm0")
         except ValueError:
             rel = out_dir
-        out_dir = Path(args.results_dir) / rel
+        out_dir = resolve_results_root(args) / rel
     return out_dir
 
 
 def run_one(args, dataset: str) -> Path:
     encoding = validate_encoding(getattr(args, "encoding", "prompt"))
     args.encoding = encoding
+    args.endpoint = validate_endpoint_for_dataset(dataset, getattr(args, "endpoint", "OS"))
+    if args.endpoint == "PFI" and not getattr(args, "results_dir", None):
+        args.results_dir = str(endpoint_results_root(args.endpoint))
     tag = landmark_tag_from_args(args)
     args.landmark_tag = tag
     experiment = experiment_from_args(args)
@@ -503,6 +537,8 @@ def run_one(args, dataset: str) -> Path:
     modality = parse_one_modality(args.analyzer)
     ensure_modalities_allowed(dataset, [modality])
     work_dir = dataset_univariate_dir(dataset, encoding, tag, experiment=experiment)
+    if args.endpoint == "PFI":
+        work_dir = Path(args.results_dir) / "_work" / "univariate" / encoding / tag / dataset
     out_dir = univariate_out_dir(args, dataset, encoding, tag, experiment, modality)
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -516,8 +552,8 @@ def run_one(args, dataset: str) -> Path:
     if not fields:
         raise ValueError(f"field_index has no fields: {field_index_path}")
 
-    splits, split_dir = _load_splits(args, dataset)
-    label_file = resolve_univariate_label_file(args, split_dir, label_tag)
+    splits, split_dir = _load_splits(args, dataset, endpoint=args.endpoint)
+    label_file = resolve_univariate_label_file(args, split_dir, label_tag, dataset, args.endpoint)
 
     evaluator = ClinicSubsetEvaluator(
         dataset=dataset,
@@ -559,6 +595,7 @@ def run_one(args, dataset: str) -> Path:
         extra={
             "elapsed_sec": timer() - started,
             "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "endpoint": args.endpoint,
             "n_patients": len(list(loaded["pt_dir"].glob("*.pt"))),
             "experiment": experiment,
             "landmark_tag": tag,
@@ -586,6 +623,14 @@ def resolve_dataset_list(args) -> list[str]:
     names = [name for name in names if name and str(name).strip()]
     if not names:
         raise ValueError("--dataset 解析结果为空（shell 变量未定义时会展开成空串）；请检查 --dataset 取值")
+    from common.patient_set import display_to_study, endpoint_studies
+
+    endpoint = getattr(args, "endpoint", "OS")
+    if args.dataset == "all":
+        allowed = endpoint_studies(endpoint)
+        names = [name for name in names if display_to_study(name) in allowed]
+    for name in names:
+        validate_endpoint_for_dataset(name, endpoint)
     return names
 
 

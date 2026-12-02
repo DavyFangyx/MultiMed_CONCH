@@ -107,6 +107,17 @@ def test_filter_rules():
     rule, _ = apply_rules(leak, min_coverage=0.3)
     assert rule == "R0_label_leak"
 
+    cod_source = pd.Series(
+        {
+            "field_path": "demographic.cause_of_death_source",
+            "coverage": 0.4,
+            "unique_count": 3,
+            "mode_share": 0.65,
+        }
+    )
+    rule, _ = apply_rules(cod_source, min_coverage=0.3)
+    assert rule == "R0_label_leak"
+
     id_row = pd.Series(
         {
             "field_path": "case_id",

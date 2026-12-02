@@ -27,6 +27,7 @@ from .arm_names import (
     bank_embeddings,
     bank_fingerprint,
     greedy_result_json,
+    joint_bank_dir,
     parse_arm_scheme,
     template_json,
 )
@@ -264,6 +265,8 @@ def conf_text(
     label_file: Path | str | None = None,
     field_template: Path | str | None = None,
     field_greedy: Path | str | None = None,
+    field_full: bool = False,
+    field_joint: bool = False,
     bank_fp: str | None = None,
 ) -> str:
     run_name = f"{study}__{scheme}"
@@ -287,6 +290,12 @@ def conf_text(
     if field_greedy is not None:
         # 训练时索引:字段名单 = 搜索 result.json 的 recommended_subset
         lines.append(f"FIELD_GREEDY={_bash_quote(str(Path(field_greedy)))}")
+    if field_full:
+        # 全字段臂:字段 = bank field_index 全部字段,不做选择
+        lines.append("FIELD_FULL=1")
+    if field_joint:
+        # 整段臂:bank 矩阵全行 = 段落 token,训练时不切片(字段名单仅作溯源)
+        lines.append("FIELD_JOINT=1")
     if bank_fp is not None:
         # bank 指纹:bank 重建后 conf 语义漂移 → 训练时失败
         lines.append(f"BANK_FP={_bash_quote(str(bank_fp))}")
@@ -418,6 +427,7 @@ def iter_cindex_jobs(
     max_epochs: int | None = None,
     landmark_tag: str = "",
     landmark_time=None,
+    greedy_result_json_override: Path | str | None = None,
 ) -> list[dict]:
     if not dataset_name:
         raise ValueError("cindex 需要 --dataset，不能走单 JSON 模式")
@@ -472,22 +482,37 @@ def iter_cindex_jobs(
         if t == "raw" and landmark_time is not None:
             raise ValueError(f"{scheme} 是 raw 臂,但 landmark_time={landmark_time}(应为 None)")
         bank_encoding = "onehot" if encoding == "onehot" else "prompt"
-        clinic_dir = bank_embeddings(bank_dir(dataset_name, t, encoding=bank_encoding))
+        if info["kind"] == "joint":
+            clinic_dir = bank_embeddings(joint_bank_dir(dataset_name, t))
+        else:
+            clinic_dir = bank_embeddings(bank_dir(dataset_name, t, encoding=bank_encoding))
         if not clinic_dir.is_dir():
             print(f"  skip missing bank: {scheme} -> {clinic_dir}")
             continue
         field_template = field_greedy = None
+        field_full = field_joint = False
         if info["kind"] == "work":
             field_template = template_json(info["work"])
             if not field_template.exists():
                 print(f"  skip missing template: {scheme} -> {field_template}")
                 continue
+        elif info["kind"] == "full":
+            field_full = True
+        elif info["kind"] == "joint":
+            field_joint = True
         else:
-            field_greedy = greedy_result_json(dataset_name)
+            field_greedy = (
+                Path(greedy_result_json_override)
+                if greedy_result_json_override is not None
+                else greedy_result_json(dataset_name)
+            )
             if not field_greedy.exists():
                 print(f"  skip missing search result: {scheme} -> {field_greedy}（先跑 Test_3 搜索）")
                 continue
-        bank_fp = bank_fingerprint(bank_dir(dataset_name, t, encoding=bank_encoding))
+        if info["kind"] == "joint":
+            bank_fp = bank_fingerprint(joint_bank_dir(dataset_name, t))
+        else:
+            bank_fp = bank_fingerprint(bank_dir(dataset_name, t, encoding=bank_encoding))
         for modality in modality_list:
             if modality in MULTIMODAL_MODALITIES:
                 if study not in MULTIMODAL_STUDIES:
@@ -519,6 +544,8 @@ def iter_cindex_jobs(
                     "label_stats": job_label_stats,
                     "field_template": field_template,
                     "field_greedy": field_greedy,
+                    "field_full": field_full,
+                    "field_joint": field_joint,
                     "bank_fp": bank_fp,
                     "run_name": f"{study}__{scheme}__{run_tag}" if run_tag else f"{study}__{scheme}",
                     "conf_name": conf_filename(study, scheme, modality, run_tag,
@@ -679,6 +706,8 @@ def enqueue_cindex_jobs(
             label_file=job.get("label_file"),
             field_template=job.get("field_template"),
             field_greedy=job.get("field_greedy"),
+            field_full=bool(job.get("field_full", False)),
+            field_joint=bool(job.get("field_joint", False)),
             bank_fp=job.get("bank_fp"),
         )
         failed = root / "failed" / name

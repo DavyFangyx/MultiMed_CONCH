@@ -27,7 +27,10 @@ class Evaluator:
                  dataset="", landmark_tag="", encoding="prompt",
                      modality="mlp_clinic_flatten", field_index_hash="",
                  split_hashes=(), train_args_hash="", label_hash="", jsonl_path=None,
-                 run_id="", algorithm="", field_indices=None):
+                 run_id="", algorithm="", field_indices=None, n_folds=N_FOLDS):
+        self.n_folds = int(n_folds)
+        if self.n_folds < 1:
+            raise ValueError("n_folds must be a positive integer")
         self.inner, self.fields = inner, tuple(fields)
         self.field_indices = tuple(range(len(self.fields))) if field_indices is None else tuple(int(i) for i in field_indices)
         if len(self.field_indices) != len(self.fields) or len(set(self.field_indices)) != len(self.field_indices):
@@ -65,7 +68,7 @@ class Evaluator:
         ))
         idx = tuple(self.field_indices[self.fields.index(name)] for name in names)
         if not idx:
-            return EvalResult((), (), 0, 0.5, (0.5,) * N_FOLDS, 0, False, 0, "ok")
+            return EvalResult((), (), 0, 0.5, (0.5,) * self.n_folds, 0, False, 0, "ok")
         keyset = frozenset(names)
         if keyset in self._seen:
             # Searchers should normally filter repeats. Returning the prior result
@@ -88,8 +91,8 @@ class Evaluator:
                 raw = self.inner.evaluate(list(idx))
                 folds = tuple(float(x) for x in raw.get("per_fold", raw.get("cv_folds", ())))
                 mean = raw.get("c_index_mean", raw.get("cv_c_mean"))
-                if len(folds) != N_FOLDS or any(not __import__('math').isfinite(x) for x in folds) or mean is None:
-                    raise ValueError("evaluation must return five finite fold c-index values")
+                if len(folds) != self.n_folds or any(not __import__('math').isfinite(x) for x in folds) or mean is None:
+                    raise ValueError(f"evaluation must return {self.n_folds} finite fold c-index values")
                 mean = float(mean)
                 if not __import__('math').isfinite(mean):
                     raise ValueError("cv_c_mean is not finite")
@@ -131,9 +134,9 @@ class Evaluator:
             for idx, value in enumerate(scores):
                 name = self.fields[idx]
                 all_folds = getattr(self, "univariate_folds", None)
-                folds = tuple(float(x) for x in all_folds[idx]) if all_folds is not None else (float(value),) * N_FOLDS
-                if len(folds) != N_FOLDS:
-                    raise ValueError("univariate prior must provide five folds per field")
+                folds = tuple(float(x) for x in all_folds[idx]) if all_folds is not None else (float(value),) * self.n_folds
+                if len(folds) != self.n_folds:
+                    raise ValueError(f"univariate prior must provide {self.n_folds} folds per field")
                 self._seen[frozenset((name,))] = EvalResult(
                     (name,), (self.field_indices[idx],), 1, float(value), folds,
                     idx + 1, True, 0, "ok"

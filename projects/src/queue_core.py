@@ -83,16 +83,26 @@ def existing_job(root: Path, name: str) -> Path | None:
 
 
 def _stamp_claimed(dest: Path) -> None:
-    """认领盖章 claimed_at / claimed_pid / cuda_visible_devices;非 JSON conf 跳过。"""
+    """认领盖章 claimed_at / claimed_pid / cuda_visible_devices;非 JSON conf 跳过。
+
+    JSON 路径用"临时文件 + os.replace"原子替换:并发盖章(多 run 抢同一 conf)时
+    文件永不会处于半写状态。tmp 名含线程 id:同进程多线程盖章不互踩。
+    """
+    import threading
+
     try:
         job = load_job(dest)
         job["claimed_at"] = now_utc()
         job["claimed_pid"] = os.getpid()
         job["cuda_visible_devices"] = os.environ.get("CUDA_VISIBLE_DEVICES", "")
-        dest.write_text(json_dumps(job), encoding="utf-8")
+        tmp = dest.with_name(f"{dest.name}.stamp_tmp.{os.getpid()}.{threading.get_ident()}")
+        tmp.write_text(json_dumps(job), encoding="utf-8")
+        os.replace(tmp, dest)
     except (json.JSONDecodeError, OSError):
         # 非 JSON conf(cindex 的 bash 风格文本):以注释行盖章(被 bash source 忽略,
         # 但 _recover_stale_running 可解析 claimed_pid 做死进程回收)。
+        if not dest.exists():
+            return          # 已被并发认领者移走,不凭空新建文件
         with dest.open("a", encoding="utf-8") as handle:
             handle.write(
                 f"# claimed_at={now_utc()}\n"
@@ -101,17 +111,106 @@ def _stamp_claimed(dest: Path) -> None:
             )
 
 
-def _rename_claim(src: Path, dest: Path) -> Path | None:
-    """原子 mv 认领:running/ 已有同名则丢弃 queue 副本并跳过。"""
-    if dest.exists():
-        src.unlink(missing_ok=True)
-        return None
+def _stamped_copy(src: Path) -> Path:
+    """读 src 生成带认领章的副本(同目录,名字含 pid+线程 id),不碰原件。
+
+    章在认领原子步之前已写入副本内容 → running/ 内永远不会出现未盖章 conf。
+    JSON conf:原 JSON + 章字段;bash conf(cindex):原文本 + 注释行。
+    """
+    import threading
+
+    text = src.read_text(encoding="utf-8")
     try:
-        os.rename(src, dest)
+        job = json.loads(text)
+        job["claimed_at"] = now_utc()
+        job["claimed_pid"] = os.getpid()
+        job["cuda_visible_devices"] = os.environ.get("CUDA_VISIBLE_DEVICES", "")
+        text = json_dumps(job)
+    except (json.JSONDecodeError, OSError):
+        text = (text.rstrip("\n") + "\n"
+                f"# claimed_at={now_utc()}\n"
+                f"# claimed_pid={os.getpid()}\n"
+                f"# cuda_visible_devices={os.environ.get('CUDA_VISIBLE_DEVICES', '')}\n")
+    tmp = src.with_name(f"{src.name}.claim_tmp.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(text, encoding="utf-8")
+    return tmp
+
+
+def _claimed_text(src: Path) -> str | None:
+    try:
+        text = src.read_text(encoding="utf-8")
     except OSError:
         return None
-    _stamp_claimed(dest)
+    try:
+        job = json.loads(text)
+        job["claimed_at"] = now_utc()
+        job["claimed_pid"] = os.getpid()
+        job["cuda_visible_devices"] = os.environ.get("CUDA_VISIBLE_DEVICES", "")
+        return json_dumps(job)
+    except (json.JSONDecodeError, OSError):
+        return (text.rstrip("\n") + "\n"
+                f"# claimed_at={now_utc()}\n"
+                f"# claimed_pid={os.getpid()}\n"
+                f"# cuda_visible_devices={os.environ.get('CUDA_VISIBLE_DEVICES', '')}\n")
+
+
+def _rename_claim(src: Path, dest: Path) -> Path | None:
+    """Exclusive-create claim; a stale temporary copy can never be relinked.
+
+    The previous stamped-copy + os.link implementation could create a second
+    claim if the first claimant moved running/ to done/ between the loser's
+    ``src.exists()`` check and its link.  O_CREAT|O_EXCL makes the running file
+    itself the lock; after acquiring it we verify the queue source still
+    exists.  If the winner already removed it, we remove our new running file
+    and report no claim.
+    """
+    if dest.exists():
+        return None
+    if not src.exists():
+        return None
+    text = _claimed_text(src)
+    if text is None:
+        return None
+    try:
+        fd = os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return None
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError:
+        dest.unlink(missing_ok=True)
+        return None
+    # The winner may have moved running/ to done/ while we were writing.
+    # In that case this running file is ours alone; remove it and skip.
+    if not src.exists():
+        dest.unlink(missing_ok=True)
+        return None
+    src.unlink(missing_ok=True)
     return dest
+
+
+def queue_lock(root: Path):
+    """Cross-process mutex for claim publication and stale-run recovery."""
+    import contextlib
+    import fcntl
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    lock_path = root / ".queue.lock"
+
+    @contextlib.contextmanager
+    def _held():
+        with lock_path.open("a+", encoding="utf-8") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    return _held()
 
 
 def claim(root: Path, pattern: str) -> Path | None:
@@ -123,10 +222,11 @@ def claim(root: Path, pattern: str) -> Path | None:
     root = ensure_dirs(root)
     queue_dir = root / "queue"
     running_dir = root / "running"
-    for src in sorted(queue_dir.glob(f"{pattern}*.conf")):
-        claimed = _rename_claim(src, running_dir / src.name)
-        if claimed is not None:
-            return claimed
+    with queue_lock(root):
+        for src in sorted(queue_dir.glob(f"{pattern}*.conf")):
+            claimed = _rename_claim(src, running_dir / src.name)
+            if claimed is not None:
+                return claimed
     return None
 
 

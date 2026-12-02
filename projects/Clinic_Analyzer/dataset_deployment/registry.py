@@ -10,15 +10,17 @@ DEFAULT_STUDY = "tcga_coad"
 DEFAULT_WSI_EXPERIMENT = "uni_v1"
 DEFAULT_CLINIC_EXPERIMENT = "prompt"
 DEFAULT_GENE_EXPERIMENT = "scFoundation_embedding_gene_raw"
-MULTIMODAL_MODALITIES = {"survgc_f", "survpgc_f"}
+MULTIMODAL_MODALITIES = {"survgc_f", "survpgc_f", "survpg_f", "survp_f", "survg_f"}
 MULTIMODAL_STUDIES = {
     "tcga_brca",
     "tcga_coad",
     "tcga_kirc",
     "tcga_kirp",
     "tcga_lihc",
+    "tcga_luad",
+    "tcga_lusc",
 }
-MULTIMODAL_DISPLAY = "BRCA, COAD, KIRC, KIRP, LIHC"
+MULTIMODAL_DISPLAY = "BRCA, COAD, KIRC, KIRP, LIHC, LUAD, LUSC"
 # HGCN graphs are assembled under SurvPGC_Workspace/hgcn data for these studies.
 HGCN_STUDIES = {
     "tcga_brca",
@@ -242,8 +244,8 @@ def resolve_clinic_eval_job(clinic_dir: str | Path) -> dict[str, str | Path]:
             experiment = ''
         encoding = parts[idx + 1]
         landmark_tag = parts[idx + 2]
-        if encoding not in {'prompt', 'onehot'}:
-            raise ValueError(f'clinic_dir encoding must be prompt or onehot, got: {path}')
+        if encoding not in {'prompt', 'onehot', 'joint_prompt'}:
+            raise ValueError(f'clinic_dir encoding must be prompt, onehot or joint_prompt, got: {path}')
         if not _LANDMARK_TAG_RE.fullmatch(landmark_tag):
             raise ValueError(f'clinic_dir landmark_tag must be landmark_none or landmark_{{N}}, got: {path}')
         scheme = f'{encoding}__{landmark_tag}'
@@ -264,8 +266,8 @@ def resolve_clinic_eval_job(clinic_dir: str | Path) -> dict[str, str | Path]:
             experiment = ''
         encoding = parts[idx + 1] if idx + 1 < len(parts) else None
         maybe_tag = parts[idx + 2] if idx + 2 < len(parts) else None
-        if encoding not in {'prompt', 'onehot'}:
-            raise ValueError(f'clinic_dir encoding must be prompt or onehot, got: {path}')
+        if encoding not in {'prompt', 'onehot', 'joint_prompt'}:
+            raise ValueError(f'clinic_dir encoding must be prompt, onehot or joint_prompt, got: {path}')
         if maybe_tag and _LANDMARK_TAG_RE.fullmatch(maybe_tag):
             landmark_tag = maybe_tag
         subset_idx = parts.index('subsets', idx + 1)

@@ -23,10 +23,11 @@ from manual_pipeline import cindex  # noqa: E402
 
 def test_with_multimodal_studies_adds_coad_kirp_only():
     ds = C5.with_multimodal_studies(["TCGA-BRCA", "TCGA_LIHC", "TCGA-KIRC"])
-    assert ds == ["TCGA-BRCA", "TCGA_LIHC", "TCGA-KIRC", "TCGA-COAD", "TCGA-KIRP"]
-    # 主集全量 14 → 16
+    assert ds == ["TCGA_LIHC", "TCGA-KIRC", "TCGA-COAD", "TCGA-KIRP"]
+    # 本轮 OS 主集 12 个，加 registry 的 OS 癌种 COAD/KIRP。
     full = C5.with_multimodal_studies(C5.main_datasets())
-    assert len(full) == 16
+    assert len(full) == 14
+    assert "TCGA-BRCA" not in full and "TCGA-LGG" not in full
 
 
 def test_slide_label_raw_arm_returns_slide_source():

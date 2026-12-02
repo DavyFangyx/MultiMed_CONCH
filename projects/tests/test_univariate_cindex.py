@@ -210,7 +210,7 @@ def test_field_error_does_not_abort_remaining_rows(tmp_path):
 def _queue_args(tmp_path: Path, extra=None):
     argv = [
         "--dataset",
-        "TCGA-BRCA,TCGA-READ,TCGA_LIHC",
+        "TCGA-BLCA,TCGA-LUAD,TCGA_LIHC",
         "--landmark_time",
         "none",
         "--queue_root",

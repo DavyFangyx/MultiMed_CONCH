@@ -17,7 +17,7 @@ def _args(tmp_path: Path):
     return build_parser().parse_args(
         [
             "--dataset",
-            "TCGA-BRCA,TCGA-READ,TCGA_LIHC",
+            "TCGA-BLCA,TCGA-LUAD,TCGA_LIHC",
             "--landmark_time",
             "none",
             "--queue_root",
@@ -76,6 +76,8 @@ def test_scheduler_generates_one_conf_per_dataset_and_landmark(tmp_path):
         [
             "--dataset",
             "TCGA-BRCA,TCGA-READ",
+            "--endpoint",
+            "PFI",
             "--landmark_time",
             "none,365",
             "--queue_root",
@@ -91,6 +93,7 @@ def test_scheduler_generates_one_conf_per_dataset_and_landmark(tmp_path):
         "TCGA-READ__landmark_365",
     }
     payload = load_job(queued["created"][0])
+    assert payload["args"]["endpoint"] == "PFI"
     assert payload["args"]["landmark_time"] in {"none", "365"}
     assert payload["landmark_tag"] in {"no_mask", "landmark_365"}
 

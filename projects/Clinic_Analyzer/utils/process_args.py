@@ -23,6 +23,9 @@ MULTIMODAL_ANALYZER_MODALITIES = {
     'survgc_f',
     'survpc_f',
     'survpgc_f',
+    'survpg_f',
+    'survp_f',
+    'survg_f',
     'hgcn',
 }
 ANALYZER_MODALITIES = sorted(CLINIC_ONLY_MODALITIES | MULTIMODAL_ANALYZER_MODALITIES)

@@ -16,7 +16,7 @@
   （Test_2b 历史 apipe 臂 A/B 已退役：非 field bank 基座，编码产物删除，结果表冻结为历史口径。）
 
 纪律（spec §2.4 / §8bis.5）：
-  * 数据集名单一律读 label 患者集有效事件 >= 100 的 14 主集（common.patient_set 派生）；
+  * 本轮数据集名单读 OS label 患者集有效事件 >= 100 的主集（common.patient_set 派生）；
   * 方案 × 数据集绑定一律读 templates/manual_schemes/*/fields.json 的 `datasets`（不硬编码名单；
     code 里只有"子检查逻辑"常量：臂定义、模型名、编码名）；
   * 本轮 E/M 轴只换一个轴，其余与基线一致：landmark_0 / 5 折 / seed 0 / 数据集分档协议训练范围；
@@ -61,7 +61,7 @@ SEED = 0
 LANDMARK_ARM_TAG = "landmark_0"
 LANDMARK_DAYS = 0
 
-SUBS = ("E_time", "E_field", "M_time", "M_field")
+SUBS = ("E_time", "E_field", "M_time", "M_field", "EM_field")
 
 # 子检查语义（臂 × 编码 × 模型）；方案集合与数据集绑定全部从数据派生。
 # 臂标签 = arm_registry.md 的短标签（report / deleak / reach），不再用字母代号。
@@ -77,6 +77,11 @@ SUB_SPEC = {
               "modalities": ("snn_clinic_flatten", "survgc_f", "survpc_f", "survpgc_f"), "schemes": "work"},
     "M_field": {"encoding": "text", "arms": ("deleak", "reach", "reach_raw"),
              "modalities": ("clinic_cox",), "schemes": "test3"},
+    # EM_field = 2×2 交叉格子补全(2026-11-30):编码×预测器 = onehot × clinic_cox 字段轴链,
+    # 与 M_field 同臂,唯一差异 = 编码 bank(onehot);deleak 不复用 Test_2b(编码不同)。
+    # schemes="work":deleak 覆盖全部绑定方案(4 泛癌种 + HGCN 绑定),凑齐 60 链对。
+    "EM_field": {"encoding": "onehot", "arms": ("deleak", "reach", "reach_raw"),
+                 "modalities": ("clinic_cox",), "schemes": "work"},
 }
 
 # 臂 → (landmark_tag, landmark_time)：report = mask 关（label 回退默认 metadata），
@@ -108,7 +113,7 @@ def load_all_schemes() -> None:
 
 
 def main_datasets() -> list[str]:
-    """数据集分档协议主集：label 患者集有效事件 >= 100（2026-10-09 口径，14 主集；字典序，不硬编码）。"""
+    """本轮 OS 主集：label 患者集有效事件 >= 100，字典序，不硬编码。"""
     from common.patient_set import main_datasets_by_label_events
 
     return main_datasets_by_label_events(threshold=MAIN_N_EVENT_MIN)
@@ -217,7 +222,7 @@ class ArmPlan:
 
 
 def _multimodal_modalities(dataset: str) -> list[str]:
-    """M_time 的模型集合：snn 全 14 主集；survgc_f/survpc_f/survpgc_f 仅 registry 多模态 5 集（BRCA/COAD/KIRC/KIRP/LIHC）。"""
+    """M_time 模型集合：snn 覆盖本轮 OS 主集，多模态模型按 registry 支持范围提供。"""
     from greedy.clinic import MULTIMODAL_STUDIES
     from greedy.data import display_to_study
 
@@ -228,19 +233,19 @@ def _multimodal_modalities(dataset: str) -> list[str]:
 
 
 def with_multimodal_studies(datasets: list[str]) -> list[str]:
-    """Test_5 四子检查数据集 = 主集 ∪ registry 多模态 5 集（2026-10-15 用户拍板）。
+    """本轮数据集 = OS 主集 ∪ registry 中配置为 OS 的多模态癌种。
 
     多模态对比固定 5 集、不按主集筛：COAD/KIRP 加入名单，
     单模态模型与多模态模型同集对比。去重按 study 判（TCGA-LIHC/TCGA_LIHC
     两种 display 拼写归一）。
     """
-    from common.patient_set import display_to_study
+    from common.patient_set import OS_STUDIES, display_to_study
     from greedy.clinic import MULTIMODAL_STUDIES
 
-    result = list(datasets)
+    result = [dataset for dataset in datasets if display_to_study(dataset) in OS_STUDIES]
     present = {display_to_study(d) for d in result}
     for study in MULTIMODAL_STUDIES:
-        if study not in present:
+        if study in OS_STUDIES and study not in present:
             result.append(study.upper().replace("_", "-"))
             present.add(study)
     return result

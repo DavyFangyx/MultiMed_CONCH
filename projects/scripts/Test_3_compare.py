@@ -33,7 +33,7 @@ from common.paths import test_results_dir  # noqa: E402
 A_TEMPLATES = ROOT / "templates" / "manual_schemes"
 ARM_B_RESULTS = ROOT / "results" / "paper_lm0"  # 臂 B 汇总表根（Test_3_* 行所在）
 OUT_ROOT = C.OUT_ROOT
-DISPLAY_ROOT = ROOT / "results_display" / "Test_3_greedy_vs_works"
+DISPLAY_ROOT = ROOT / "results_display" / 'Exp02_field_selection'
 HEADLINE_MODALITY = C.ANALYZER                      # mlp_clinic_flatten（E2 唯一搜索目标模型）
 
 

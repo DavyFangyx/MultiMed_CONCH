@@ -24,6 +24,9 @@ ANALYZER_MODALITIES = {
     "clinic_cox",
     "survgc_f",
     "survpgc_f",
+    "survpg_f",
+    "survp_f",
+    "survg_f",
     "hgcn",
 }
 

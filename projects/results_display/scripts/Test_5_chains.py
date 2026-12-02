@@ -15,7 +15,7 @@ paired Wilcoxon(Test_3 sig_stop 同款);top-k 重合(Test_1b 交叠数/k 口径,
 指标轴 Q:方向对齐后比较——越高越好(c-index/AUC)Δ = 前项 − 后项;越低越好(IBS)
 Δ = 后项 − 前项。这样所有链 Δ 都是"结论效应量"方向,正 = 结论成立。
 
-本模块只读 results/**,不写任何产物;图/表由各轴脚本落 results_display/Test_5_invariance/。
+本模块只读 results/**,不写任何产物;图/表由各轴脚本落 results_display/Exp03_context_dependence/。
 """
 from __future__ import annotations
 

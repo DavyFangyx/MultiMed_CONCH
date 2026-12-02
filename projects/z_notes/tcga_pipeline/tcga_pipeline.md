@@ -111,7 +111,7 @@
 ### ⑧ 报表汇总(不新增训练)
 
 - **输入**:`results/Test_*`
-- **输出**:`results_display/Test_*/`
+- **输出**:`results_display/Exp*/` 与 `results_display/archive/`
 - **脚本 / 落点**:`results_display/scripts/*.py`;Main_/Appx_/Raw_/Meta_ 文件角色公约
 
 ## 注意事项

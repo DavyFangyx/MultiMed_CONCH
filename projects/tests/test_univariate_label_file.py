@@ -24,34 +24,34 @@ def _args(**overrides):
 
 
 def test_derives_study_label_for_landmark(tmp_path):
-    (tmp_path / "tcga_brca__landmark_0.csv").write_text("x\n")
+    (tmp_path / "tcga_kirc__landmark_0.csv").write_text("x\n")
     args = _args(landmark_labels_dir=str(tmp_path))
-    got = resolve_univariate_label_file(args, Path(tmp_path / "tcga_brca"), "landmark_0")
-    assert got == str(tmp_path / "tcga_brca__landmark_0.csv")
+    got = resolve_univariate_label_file(args, Path(tmp_path / "tcga_kirc"), "landmark_0")
+    assert got == str(tmp_path / "tcga_kirc__landmark_0.csv")
 
 
 def test_no_mask_returns_none(tmp_path):
     args = _args(landmark_labels_dir=str(tmp_path))
-    assert resolve_univariate_label_file(args, Path(tmp_path / "tcga_brca"), "no_mask") is None
+    assert resolve_univariate_label_file(args, Path(tmp_path / "tcga_kirc"), "no_mask") is None
 
 
 def test_missing_derived_label_raises(tmp_path):
     args = _args(landmark_labels_dir=str(tmp_path))
     with pytest.raises(FileNotFoundError, match="landmark 派生 label"):
-        resolve_univariate_label_file(args, Path(tmp_path / "tcga_brca"), "landmark_0")
+        resolve_univariate_label_file(args, Path(tmp_path / "tcga_kirc"), "landmark_0")
 
 
 def test_explicit_label_file_override(tmp_path):
     lab = tmp_path / "custom.csv"
     lab.write_text("x\n")
     args = _args(label_file=str(lab), landmark_labels_dir=str(tmp_path))
-    assert resolve_univariate_label_file(args, Path(tmp_path / "tcga_brca"), "landmark_0") == str(lab)
+    assert resolve_univariate_label_file(args, Path(tmp_path / "tcga_kirc"), "landmark_0") == str(lab)
 
 
 def test_explicit_label_file_missing_raises(tmp_path):
     args = _args(label_file=str(tmp_path / "nope.csv"), landmark_labels_dir=str(tmp_path))
     with pytest.raises(FileNotFoundError, match="--label_file 不存在"):
-        resolve_univariate_label_file(args, Path(tmp_path / "tcga_brca"), "landmark_0")
+        resolve_univariate_label_file(args, Path(tmp_path / "tcga_kirc"), "landmark_0")
 
 
 def test_evaluator_stores_and_extends_label_file(tmp_path):
@@ -66,3 +66,26 @@ def test_evaluator_stores_and_extends_label_file(tmp_path):
         label_file=str(tmp_path / "labels" / "tcga_brca__landmark_0.csv"),
     )
     assert evaluator.label_file == Path(tmp_path) / "labels" / "tcga_brca__landmark_0.csv"
+
+
+def test_pfi_defaults_use_isolated_labels_and_results(tmp_path, monkeypatch):
+    import common.patient_set as patient_set
+    from greedy.univariate_cli import resolve_results_root, univariate_out_dir
+    from selection.runner import _univariate_paths
+
+    labels = tmp_path / "pfi_labels"
+    labels.mkdir()
+    label = labels / "tcga_lgg__landmark_0.csv"
+    label.write_text("case_id,survival_months,censorship\nP1,12,0\n")
+    results = tmp_path / "results_cdr_pfi"
+    monkeypatch.setitem(patient_set._ENDPOINT_LABEL_ROOTS, "PFI", labels)
+    monkeypatch.setitem(patient_set._ENDPOINT_RESULTS_ROOTS, "PFI", results)
+    args = _args(endpoint="PFI", out=None, results_dir=None)
+    assert resolve_univariate_label_file(args, Path("tcga_lgg"), "landmark_0") == str(label)
+    assert resolve_results_root(args) == results
+    output = univariate_out_dir(args, "TCGA-LGG", "prompt", "landmark_0", "", "mlp_clinic_flatten")
+    expected = results / "univariate" / "prompt" / "landmark_0" / "TCGA-LGG" / "mlp_clinic_flatten"
+    assert output == expected
+    table, config = _univariate_paths("TCGA-LGG", "landmark_0", 0, "mlp_clinic_flatten")
+    assert table == expected / "field_cindex.csv"
+    assert config == expected / "run_config.json"

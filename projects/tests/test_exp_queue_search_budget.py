@@ -4,13 +4,15 @@ cap 进 --out 路径(cap_{cap} 一级目录)做产物指纹:
   1. enqueue --budget_cap 可覆盖,默认 500;
   2. 不同 cap → 不同 job_key 且不同产物目录(互不覆盖);
   3. report 零参数:argv 不含 --budget_cap,bakeoff 从目录名自动识别 cap;
-  4. 试点网格仍是 3 数据集 × 8 算法 = 24。
+  4. 本轮 OS 试点网格排除已分配为 PFI 的 LGG。
 """
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 for item in (ROOT, ROOT / "src", ROOT / "scripts"):
@@ -60,8 +62,42 @@ def test_report_argv_needs_no_cap_flag(monkeypatch):
     assert _flag_value(captured, "--results-root") == "results/Test_6_search/prompt"
 
 
-def test_t6_grid_is_24():
-    assert len(EQ.search_units(ARM)) == 24
+def test_t6_grid_uses_os_datasets():
+    units = EQ.search_units(ARM)
+    assert {dataset for dataset, _ in units} == {"TCGA-GBM", "TCGA-PAAD"}
+    assert len(units) == 16
+
+
+def test_os_queue_rejects_pfi_dataset_override():
+    with pytest.raises(ValueError, match="belongs to endpoint PFI"):
+        EQ.datasets_for(ARM, "TCGA-LGG")
+
+
+def test_current_queue_is_isolated_from_legacy_configs():
+    from common.paths import PROJECT_ROOT, config_family_dir
+
+    current = PROJECT_ROOT / "Clinic_Analyzer" / "configs" / "os"
+    assert config_family_dir("nested_search") == current
+    assert config_family_dir("Test_1a_t0") == current
+    assert config_family_dir("Test_3_arms") == current
+
+
+def test_search_conf_preserves_pfi_configuration():
+    import run_cdr_reruns
+    import run_selection_queue
+
+    job = run_cdr_reruns.build_search_job(
+        "old", "TCGA-LGG", "A2_greedy", None, "results/greedy_lm0/search/TCGA-LGG"
+    )
+    argv = EQ._search_argv_from_conf(job)
+    parsed = run_selection_queue.parser().parse_args(argv[1:])
+    assert parsed.endpoint == "PFI"
+    assert parsed.label_file == job["args"]["label_file"]
+    assert parsed.splits == job["args"]["splits"]
+    assert parsed.results_dir == job["args"]["results_dir"]
+    assert parsed.univariate_csv == job["args"]["univariate_csv"]
+    assert parsed.univariate_config == job["args"]["univariate_config"]
+    assert "results_cdr_pfi" in parsed.out
 
 
 def test_discover_caps_explicit_cap_dir(tmp_path):

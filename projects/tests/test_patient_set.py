@@ -21,6 +21,7 @@ from common.patient_set import (
     label_patient_ids,
     restrict_cases_to_label_patients,
 )
+import common.patient_set as patient_set
 
 
 def test_display_to_study_mapping():
@@ -50,3 +51,55 @@ def test_label_patients_and_restrict(tmp_path: Path):
 
     with pytest.raises(FileNotFoundError):
         label_patient_ids("TCGA-NOPE", analyzer_dir=analyzer)
+
+
+def test_configured_endpoints_are_disjoint_and_reject_mismatch():
+    assert len(patient_set.OS_STUDIES) == 24
+    assert len(patient_set.PFI_STUDIES) == 8
+    assert not patient_set.OS_STUDIES & patient_set.PFI_STUDIES
+    assert patient_set.endpoint_for_dataset("TCGA-BRCA") == "PFI"
+    assert patient_set.endpoint_for_dataset("TCGA-KIRC") == "OS"
+    with pytest.raises(ValueError, match="belongs to endpoint PFI"):
+        patient_set.endpoint_for_dataset("TCGA-LGG", "OS")
+    with pytest.raises(ValueError, match="excluded"):
+        patient_set.endpoint_for_dataset("TCGA-PCPG")
+
+
+def test_pfi_patient_filter_reads_cdr_instead_of_old_os(tmp_path, monkeypatch):
+    pfi = tmp_path / "labels_cdr_pfi"
+    pfi.mkdir()
+    pd.DataFrame({"case_id": ["PFI_ONLY"], "censorship": [0]}).to_csv(
+        pfi / "tcga_brca__no_mask.csv", index=False
+    )
+    monkeypatch.setitem(patient_set._ENDPOINT_LABEL_ROOTS, "PFI", pfi)
+    assert patient_set.label_patient_ids("TCGA-BRCA") == {"PFI_ONLY"}
+
+
+def test_missing_endpoint_label_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(patient_set, "STUDY_BY_DISPLAY", {"TCGA-X": "tcga_x"})
+    monkeypatch.setattr(patient_set, "OS_STUDIES", frozenset({"tcga_x"}))
+    monkeypatch.setattr(patient_set, "DEFAULT_ANALYZER_LABEL_ROOT", tmp_path)
+    with pytest.raises(FileNotFoundError, match="tcga_x.csv"):
+        patient_set.tcga_label_event_table("OS")
+
+
+def test_invalid_event_status_is_not_counted_as_censoring(tmp_path):
+    metadata = tmp_path / "data" / "datasets_csv" / "metadata"
+    metadata.mkdir(parents=True)
+    pd.DataFrame({"case_id": ["P1"], "censorship": [1.5]}).to_csv(
+        metadata / "tcga_x.csv", index=False
+    )
+    with pytest.raises(ValueError, match="invalid censorship"):
+        patient_set.label_event_count("TCGA-X", analyzer_dir=tmp_path)
+
+
+def test_search_events_reject_missing_patients_and_fractional_status(tmp_path):
+    from greedy.data import load_events
+
+    label = tmp_path / "labels.csv"
+    pd.DataFrame({"case_id": ["P1"], "censorship": [1]}).to_csv(label, index=False)
+    with pytest.raises(ValueError, match="missing 1 requested patients"):
+        load_events("TCGA-X", ["P1", "P2"], label_file=label)
+    pd.DataFrame({"case_id": ["P1"], "censorship": [1.5]}).to_csv(label, index=False)
+    with pytest.raises(ValueError, match="invalid censorship"):
+        load_events("TCGA-X", ["P1"], label_file=label)

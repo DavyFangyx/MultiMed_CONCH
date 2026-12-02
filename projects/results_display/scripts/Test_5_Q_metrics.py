@@ -6,11 +6,11 @@
 方向对齐:越高越好(c-index/AUC)Δ = 前项 − 后项;越低越好(IBS)Δ = 后项 − 前项,
 于是所有链 Δ 都是"结论效应量"方向,正 = 结论成立,两轴 sign 一致 = 结论不变。
 
-数据 = results_display/Test_5_invariance/q_metrics.csv(Test_5_q_recompute.py 离线重算,
+数据 = results_display/Exp03_context_dependence/q_metrics.csv(Test_5_q_recompute.py 离线重算,
 每 fold 一行,按 (study, scheme, encoding, modality) 聚合均值)。基线臂 = prompt×mlp
 (两条链结论的原始口径);greedy_raw 行在 Q 补算完成后第三臂对 ΔR 自动出现。
 
-输出:results_display/Test_5_invariance/Q/
+输出:results_display/Exp03_context_dependence/Q/
   Main_chain_by_metric.csv(头条表:三链 × 四指标全行)
   Main_chain_pairs.png(头条图:每链 × 指标一格,c-index 链 Δ vs 指标链 Δ)
   Main_stats.csv / Main_topk_overlap.csv
@@ -49,7 +49,7 @@ import matplotlib.pyplot as plt
 
 from common.patient_set import STUDY_BY_DISPLAY  # noqa: E402
 
-OUT_DIR = ROOT / "results_display" / "Test_5_invariance" / "Q"
+OUT_DIR = ROOT / "results_display" / 'Exp03_context_dependence' / "Q"
 Q_CSV = OUT_DIR.parent / "q_metrics.csv"  # 历史落点:Test_5_invariance/ 根目录
 METRICS = ("cindex", "ibs", "auc24", "auc60")
 METRIC_LABELS = {"cindex": "c-index", "ibs": "IBS(1–60 月)", "auc24": "AUC@24 月", "auc60": "AUC@60 月"}
@@ -331,35 +331,13 @@ def main() -> None:
     written.append(metric_corr_appendix(q_df, out_dir))
     written.append(q_field_trend(q_df, out_dir))
 
-    meta = [{"source": "results_display/Test_5_invariance/q_metrics.csv",
+    meta = [{"source": "results_display/Exp03_context_dependence/q_metrics.csv",
              "rows": len(q_df), "use": "prompt×mlp 臂 × 4 指标,按 (study, scheme) 聚合 fold"},
             {"source": "results_display/scripts/Test_5_q_recompute.py", "rows": None,
              "use": "离线重算(不新增训练);greedy_raw 行补齐后 ΔR 自动出现"}]
     write_stats_csv(meta, out_dir / "Meta_sources.csv")
 
-    readme = """# Test_5 Q 轴:指标不变性(链 Δ 配对,c-index vs IBS / AUC@24 / AUC@60)
-
-**问题**:换评估指标后两条链的结论是否不变?检验对象 = **链 Δ 配对**(c-index 链 Δ vs
-各指标链 Δ),逐 (dataset, work) 一点,对角线 = 完全不变。方向对齐:IBS 越低越好 →
-Δ = 后项 − 前项;AUC 越高越好 → Δ = 前项 − 后项。所有链 Δ 都是"结论效应量"方向,
-两轴 sign 一致 = 结论不变。数据 = q_metrics.csv 离线重算(零新训练,即"0Q")。
-
-**文件角色**:`Main_` = 头条(回答命题)、`Appx_` = 附录、`Meta_` = 数据源审计。
-
-| 文件 | 角色 | 含义 |
-|---|---|---|
-| `Main_chain_pairs.png` | 头条图 | 3 链 × 3 指标格:c-index 链 Δ vs 指标链 Δ;蓝 = 同向、红 = 反向 |
-| `Main_chain_by_metric.csv` | 头条表 | 三链 × 三指标全行:逐对 Δ_base / Δ_swap / ΔΔ / agree |
-| `Main_stats.csv` | 头条表 | 每 (链 × 指标) 方向一致率 / mean ΔΔ / Wilcoxon p / top-k 重合 |
-| `Main_topk_overlap.csv` | 头条表 | 链 Δ 降序排名的 top-k 集合重合(k=5/10/20,交叠数/k) |
-| `Main_field_trend.png` | 头条图 | 每指标一个子图、横轴 = 字段组合;浅线 = 逐数据集,子图间趋势一致 = 指标无影响(2026-10-16 补) |
-| `Appx_metric_corr.png` | 附录 | 原"分布样式"逐 fold 指标相关(指标一致性,非链结论) |
-| `Meta_sources.csv` | 元数据 | 数据源与行数审计 |
-
-**口径**:基线臂 = prompt×mlp(两条链结论的原始口径);q_metrics.csv 的 encoding 列
-区分 prompt/onehot(2026-10-15 起),旧版无该列的行按 prompt 计。greedy_raw 行在
-Q 补算完成后第三臂对 ΔR 自动出现,缺臂跳过不中断。
-"""
+    readme = '```bash\npython results_display/scripts/Test_5_Q_metrics.py\n```\n\n生成评价指标条件对照图表，完整说明见实验总索引。\n'
     (out_dir / "README.md").write_text(readme, encoding="utf-8")
     written.append(out_dir / "README.md")
     print(f"[Q] 产物 {len(written)} 件 -> {out_dir}")

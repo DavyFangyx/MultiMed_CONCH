@@ -6,11 +6,11 @@
 
 | 编号 | 规则 | 主页 |
 |---|---|---|
-| **规则0** | 队列与患者筛选:gt≤0 全局剔除 → label 患者集 → n_event 四档(14 主集) | [`protocol0_cohort_selection/cohort_rules.md`](protocol0_cohort_selection/cohort_rules.md) |
+| **规则0** | 队列与患者筛选:按癌种配置 OS/PFI → label 患者集 → n_event 四档；本轮仅 OS 主集 | [`protocol0_cohort_selection/cohort_rules.md`](protocol0_cohort_selection/cohort_rules.md) |
 | **规则1** | landmark 三要件(时间轴协议) | [`protocol1_landmark/time_axis.md`](protocol1_landmark/time_axis.md) §3/§4 |
-| **规则2** | 字段处理(筛选 R0–R6 + 编码基座 + 方案装配) | [`protocol2_field_processing/field_filter.md`](protocol2_field_processing/field_filter.md) |
+| **规则2** | 分类与时点驱动准入；覆盖率/近常数描述；别名登记；编码与方案装配 | [`protocol2_field_processing/field_filter.md`](protocol2_field_processing/field_filter.md) |
 
-- 字段规则 **R0–R6 是规则2 内部的实现编号**(代码与历史产物沿用),R0(标签泄露硬排除)**≠ 规则0**。
+- 字段规则 **R0–R6 是历史实现编号**，不是新分类 D/P/M/O；旧阈值不能覆盖规则2顶部的当前准入政策，历史 R0 **≠ 规则0**。
 - 规则1 目录 = 原 `z_notes/time_axis/` 整体迁入(2026-10-10,**内容未动**);规则2 的 `field_filter.md` /
   `frozen_schemes_contract.md` 分别自 `tcga_pipeline/`、`time_axis/` 迁入,内容未动(2026-10-10 起随协议层修订)。
 - 评估口径(5 折 `cv_c_mean`、seed 0、max_epochs 12、不伪造独立测试集)暂留在 spec §2,

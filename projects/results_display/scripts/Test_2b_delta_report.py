@@ -20,7 +20,7 @@
   - rawdata_stats/_shared/event_summary.csv（n_event 分层）
   - results/Test_2b/arm_B/labels/{study}__landmark_0.json（审计用：排除病例清单）
 
-输出（默认 results_display/Test_2b_delta/，全部为 gitignore 产物，不入库）：
+输出（默认 results_display/Exp04_time/time03_field_combination/，全部为 gitignore 产物，不入库）：
   文件角色前缀（z_notes/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
   Appx_ = 附录（明细/主表补充）、Raw_ = 原始矩阵、Meta_ = 元数据；本目录平铺，无子目录。
   - Main_overview_{analyzer}.png（跨方案总览，共 2 张）
@@ -606,8 +606,8 @@ def check_out_dir_inventory(out_dir: Path, written: list[Path]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="Test_2b Δc 对照报表（纯汇总）")
     ap.add_argument(
-        "--out", default=str(REPO_ROOT / "results_display" / "Test_2b_delta"),
-        help="产物目录（默认 results_display/Test_2b_delta）",
+        "--out", default=str(REPO_ROOT / "results_display" / 'Exp04_time/time03_field_combination'),
+        help="产物目录（默认 results_display/Exp04_time/time03_field_combination）",
     )
     ap.add_argument("--audit", action="store_true", help="生成后执行 3 组固定种子抽查")
     ap.add_argument("--no-figs", action="store_true", help="跳过出图")

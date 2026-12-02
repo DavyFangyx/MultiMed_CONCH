@@ -136,6 +136,8 @@ write_effective_config() {
         CLINICAL_FILE_PATH
         FIELD_TEMPLATE
         FIELD_GREEDY
+        FIELD_FULL
+        FIELD_JOINT
         BANK_FP
         NUM_PATCHES
         LABEL_COL
@@ -353,6 +355,12 @@ if [ -n "${FIELD_TEMPLATE}" ]; then
 fi
 if [ -n "${FIELD_GREEDY}" ]; then
     cmd+=(--field_greedy "$FIELD_GREEDY")
+fi
+if [ -n "${FIELD_FULL}" ]; then
+    cmd+=(--field_full)
+fi
+if [ -n "${FIELD_JOINT}" ]; then
+    cmd+=(--field_joint)
 fi
 if [ -n "${BANK_FP}" ]; then
     cmd+=(--bank_fp "$BANK_FP")

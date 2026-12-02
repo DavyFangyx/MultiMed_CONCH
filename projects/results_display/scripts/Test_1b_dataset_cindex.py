@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test_1b 各数据集 Cindex 情况（字段轴链动机）。
 
-规格：z_notes/Test_series_spec.md §5ter；速查：z_notes/experiment_list/experiment_list.md。
+规格：z_notes/Test_series_spec.md §5ter；速查：z_notes/experiments/实验总索引.md。
 
 命题（字段轴链动机）：字段的预测能力随数据集而异，各数据集 top-k 字段几乎不重合
 → 每个数据集理论上存在属于自己的最优字段组合 → 针对数据集做字段选择是应该的
@@ -23,7 +23,7 @@
   manifest 现状 33/33 标 provisional(D1)，故 tier 一律由 event_summary 的 n_event 按协议 A
   重算（写进 tier_source 列），并在图/表标题注明；manifest tier 仅作为对照列保留。
 
-输出（默认 results_display/Test_1b_dataset_cindex/；gitignore 产物，不入库）：
+输出（默认 results_display/Exp01_field_effects/；gitignore 产物，不入库）：
   文件角色前缀（z_notes/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
   Appx_ = 附录（明细/主表补充）、Raw_ = 原始矩阵、Meta_ = 元数据；本目录平铺，无子目录。
   表：Main_dataset_summary.csv     每数据集分布统计 + top-1 字段
@@ -86,7 +86,7 @@ DEFAULT_UNIV_ROOT = (
 
 DEFAULT_EVENT_SUMMARY = REPO_ROOT / "rawdata_stats" / "_shared" / "event_summary.csv"
 DEFAULT_DATASETS_CONFIG = REPO_ROOT / "datasets.json"
-DEFAULT_OUT_DIR = REPO_ROOT / "results_display" / "Test_1b_dataset_cindex"
+DEFAULT_OUT_DIR = REPO_ROOT / "results_display" / 'Exp01_field_effects'
 DEFAULT_TOP_K = (5, 10, 20)
 DEFAULT_MIN_DATASETS = 10
 AUDIT_SEED = 20261002

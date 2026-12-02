@@ -13,6 +13,9 @@
   work_lm0_{work}_{ds}      去泄露臂(论文组合 × landmark_0,数据源 = 主 bank landmark_0)
   greedy_lm0_{ds}           可达臂(贪婪推荐子集 × landmark_0;ksig 口径)
   greedy_lm0_best_{ds}      可达臂 best 子集变体
+  full_lm0_{ds}             全字段臂(bank 全部字段 × landmark_0,无字段选择)
+  joint_lm0_{ds}            整段联合编码臂(贪婪推荐子集拼一段 × landmark_0;
+                            数据源 = joint_prompt bank,训练时不切片)
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from common.paths import (
     LANDMARK_OFF_TAG,
     PROJECT_ROOT,
     dataset_field_bank_dir,
+    dataset_outputs_root,
 )
 
 T_RAW = "raw"
@@ -37,6 +41,8 @@ ARM_SEED = 0
 _DS_RE = r"TCGA[-_A-Za-z0-9]+"
 _WORK_RE = re.compile(rf"^work_(raw|lm0)_(.+)_({_DS_RE})$")
 _GREEDY_RE = re.compile(rf"^greedy_(raw|lm0)(_best)?_({_DS_RE})$")
+_FULL_RE = re.compile(rf"^full_(raw|lm0)_({_DS_RE})$")
+_JOINT_RE = re.compile(rf"^joint_(raw|lm0)_({_DS_RE})$")
 
 
 def parse_arm_scheme(scheme: str) -> dict | None:
@@ -45,6 +51,8 @@ def parse_arm_scheme(scheme: str) -> dict | None:
     work_lm0_MULTISURV_TCGA-BLCA → {kind: work, t: lm0, work: MULTISURV, dataset: TCGA-BLCA}
     greedy_lm0_TCGA-GBM        → {kind: greedy, t: lm0, kind2: ksig, dataset: TCGA-GBM}
     greedy_raw_TCGA-GBM        → {kind: greedy, t: raw, kind2: ksig, dataset: TCGA-GBM}
+    full_lm0_TCGA-GBM          → {kind: full, t: lm0, dataset: TCGA-GBM}
+    joint_lm0_TCGA-GBM         → {kind: joint, t: lm0, dataset: TCGA-GBM}
     """
     match = _WORK_RE.fullmatch(str(scheme))
     if match:
@@ -57,6 +65,12 @@ def parse_arm_scheme(scheme: str) -> dict | None:
             "kind2": "best" if match.group(2) else "ksig",
             "dataset": match.group(3),
         }
+    match = _FULL_RE.fullmatch(str(scheme))
+    if match:
+        return {"kind": "full", "t": match.group(1), "dataset": match.group(2)}
+    match = _JOINT_RE.fullmatch(str(scheme))
+    if match:
+        return {"kind": "joint", "t": match.group(1), "dataset": match.group(2)}
     return None
 
 
@@ -73,6 +87,31 @@ def greedy_scheme_name(dataset: str, *, kind: str = "ksig", t: str = T_LM0) -> s
         raise ValueError(f"未知时间口径: {t}")
     suffix = "" if kind == "ksig" else "_best"
     return f"greedy_{t}{suffix}_{dataset}"
+
+
+def full_scheme_name(dataset: str, *, t: str = T_LM0) -> str:
+    """全字段臂方案名(bank 全部字段,不做选择)。t: lm0 | raw。"""
+    if t not in (T_RAW, T_LM0):
+        raise ValueError(f"未知时间口径: {t}")
+    return f"full_{t}_{dataset}"
+
+
+def joint_scheme_name(dataset: str, *, t: str = T_LM0) -> str:
+    """整段联合编码臂方案名(贪婪推荐子集拼一段,训练时不切片)。t: lm0 | raw。"""
+    if t not in (T_RAW, T_LM0):
+        raise ValueError(f"未知时间口径: {t}")
+    return f"joint_{t}_{dataset}"
+
+
+def joint_bank_dir(dataset: str, t: str = T_LM0) -> Path:
+    """整段 bank 根(tag 目录,含 field_index.json 与 embeddings/pt)。
+
+    落点固定为 outputs/{ds}/field_bank/joint_prompt/{tag}
+    (与 prompt/onehot bank 同家族;不注册进 VALID_ENCODINGS——
+    run_field_bank 的 --encoding 不接受 joint_prompt,防止误写)。
+    """
+    tag = LANDMARK_OFF_TAG if t == T_RAW else "landmark_0"
+    return dataset_outputs_root(dataset) / "field_bank" / "joint_prompt" / tag
 
 
 def template_json(work: str) -> Path:

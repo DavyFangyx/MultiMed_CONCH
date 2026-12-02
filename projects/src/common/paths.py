@@ -71,11 +71,11 @@ LANDMARK_LABELS_DIR = RESULTS_ROOT / "labels"   # landmark 派生结局(患者�
 
 
 def config_family_dir(family: str) -> Path:
-    """统一 configs 根:所有实验共享 queue/running/done/failed 四桶(conf 名自带家族区分)。
+    """本轮 OS 实验共享 configs/os 下的四桶，旧根四桶保留为历史配置。
 
     family 参数仅作调用兼容保留——不再按实验拆目录(SurvPGC 式 flat 布局)。
     """
-    return TEST_CONFIGS_ROOT
+    return TEST_CONFIGS_ROOT / "os"
 
 
 def config_family_bucket_dir(family: str, bucket: str) -> Path:

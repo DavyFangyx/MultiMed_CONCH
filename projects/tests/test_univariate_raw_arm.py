@@ -224,9 +224,11 @@ def test_raw_arm_output_namespace_is_separate():
     assert "landmark_0" not in out_dir.parts and "no_mask" in out_dir.parts
 
 
-def test_raw_dataset_list_matches_tcga_registry():
+def test_raw_dataset_list_matches_os_configuration():
     args = parse(["--dataset", "all", "--landmark_time", "none"])
     names = resolve_dataset_list(args)
     tcga = [n for n in names if n.startswith("TCGA-") or n.startswith("TCGA_")]
-    assert len(tcga) == 33
+    assert len(tcga) == 24
     assert "TCGA_LIHC" in tcga
+    assert "TCGA-BRCA" not in tcga and "TCGA-LGG" not in tcga
+    assert "TCGA-PCPG" not in tcga

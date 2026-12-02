@@ -45,7 +45,7 @@ CLINIC_ONLY_MODALITIES = {
     'snn_clinic_flatten',
     'clinic_cox',
 }
-MULTIMODAL_MODALITIES = {'survgc_f', 'survpc_f', 'survpgc_f'}
+MULTIMODAL_MODALITIES = {'survgc_f', 'survpc_f', 'survpgc_f', 'survpg_f', 'survp_f', 'survg_f'}
 
 class SurvivalDatasetFactory:
 
@@ -825,10 +825,23 @@ class SurvivalDataset(Dataset):
             clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
             return (patch_features, clinic_features, label, event_time, c, clinical_data, mask)
 
+        if self.modality == "survpg_f":
+            patch_features, mask = self._load_wsi_embs_from_path(self.data_dir, slide_ids)
+            gene_features = self._load_gene_embs_from_path(self.gene_dir, slide_ids)
+            return (patch_features, gene_features, label, event_time, c, clinical_data, mask)
+
         if self.modality == "survgc_f":
             clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
             gene_features = self._load_gene_embs_from_path(self.gene_dir, slide_ids)
             return (torch.zeros((1, 1)), clinic_features, gene_features, label, event_time, c, clinical_data)
+
+        if self.modality == "survp_f":
+            patch_features, mask = self._load_wsi_embs_from_path(self.data_dir, slide_ids)
+            return (patch_features, mask, label, event_time, c, clinical_data)
+
+        if self.modality == "survg_f":
+            gene_features = self._load_gene_embs_from_path(self.gene_dir, slide_ids)
+            return (gene_features, label, event_time, c, clinical_data)
 
         if self.modality in CLINIC_ONLY_MODALITIES:
             clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids, case_id=case_id)

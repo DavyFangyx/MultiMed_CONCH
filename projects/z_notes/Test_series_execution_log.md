@@ -30,6 +30,8 @@
 
 | 编号 | 改动名称 | git 提交 | 时间 | 简单描述 |
 |---|---|---|---|---|
+| G9 | 实验主从结构整理（用户确认） | （未提交） | 2026-11-26 | 研究主干改为Exp01字段效应、Exp02字段选择、Exp03条件依赖性；时间三项并入Exp04_time；旧Test_4汇总归档；12字段机制说明/结果与8展示分组归位，更新路径消费者；保留共享训练配置、原始输入与历史run_id，旧结果路径以相对软链兼容在途进程与真实历史记录；当前导航见[实验总索引](experiments/index.md) |
+| D16 | R0 补录死因来源代理字段（决策点） | （未提交） | 2026-11-23 | 用户拍板：TCGA-PAAD Test_1a top-1 为 `demographic.cause_of_death_source`（c-index 0.673）——该字段只在已死亡病例上有值，本质是死亡信息代理字段。`R0_label_leak.leaves` 增补 `cause_of_death_source`（原名单只有 `cause_of_death`，精确叶子匹配漏掉 `_source` 变体）；35 数据集仅 PAAD 因 coverage 0.342 过 R3 曾被准入，其余已由 R3 排除或不存在。影响面 = PAAD 准入字段集少 1 个字段；字段筛选 / field bank / Test_1a 重跑另行安排；测试补断言 |
 | G8 | 协议层权威化：协议文件自成权威，执行层反向引用（用户口径修正） | `563f5ad` | 2026-10-10 | 用户指出协议文件引用执行层（spec/runbook/tcga_pipeline）是方向颠倒。整改：①`protocol_sum.md` 总纲重定位——协议层 = 规则本体唯一权威，执行层引用协议层、冲突以协议层为准（评估口径未迁入前暂以 spec §2，登记待办）；②规则0 README 重写为规则本体（gt≤0 剔除 → label 宇宙 → 四档/13 主集全部自含；D1 过期暂定档 ≥150/70/30 入「作废口径」节）；③field_filter.md 头部改指协议层、R4 补 R4_exempt、R5 订正为别名映射（现行语义）；④time_axis §3.1 与 spec 头部声明执行层引用协议层；⑤probe 两篇探查记录迁入 protocol2（决策依据附录）；⑥随批入库工作区目录扁平化（protocol/{0,1,2}_* → 平级 protocol0/1/2_* + protocol_sum.md；tcga_pipeline/README.md → tcga_pipeline.md），全仓旧路径引用同步；pytest 304 passed 10 skipped |
 | G7 | 文档治理：数据规则总纲 protocol/ 目录 + E2 设计文档删除（决策点） | `9e96061` | 2026-10-10 | ①新建 `z_notes/protocol/`：规则总纲 + 规则0（队列与患者筛选）/规则1（landmark）/规则2（字段处理）索引页；规则1 目录 = 原 `z_notes/time_axis/` 整体迁入、规则2 收 `field_filter.md`（R0–R6 筛选权威，自 `tcga_pipeline/`）与 `frozen_schemes_contract.md`（PGC 冻结契约，自 `time_axis/`，与时间轴无关）——各文档内容未动，仅引用路径同步（README/spec/runbook/tcga_pipeline/rawdata_stats/A_pipeline_pgc/代码注释）；规则0 立口径：label 宇宙有效事件 = gt≤0 全局剔除后的结果（T38/T39 同口径，一条链非并列）；②删除 `z_notes/E2_Selection_Gain_Algorithm/E2_selection_algorithm_design.md`（算法竞赛目标已作废；现役算法文档 = `search_algorithm/Test_6_search_algorithms.md`，实现以 `src/selection/` 代码为准），全仓引用替换；③修复三处断链 `cleaned_runs_landmark_first_20261005.md`（文件已随历史清洗删除，改指本表 D13 登记行） |
 | T38 | 患者级前置过滤：字段链病例宇宙收敛到 label metadata（决策点） | `8fba496` | 2026-10-09 | 用户拍板「患者级预处理应在字段级预处理之前」：gt≤0 等不可靠患者从**统计/筛选/编码之前**即被剔除，不再靠评估期 label∩split 静默丢弃。落点：新 `src/common/patient_universe.py`（权威宇宙 = Clinic_Analyzer label metadata；`restrict_cases_to_label_universe`/`label_universe_ids`/`display_to_study`，STUDY_BY_DISPLAY 自 greedy/data.py 上移并 re-export）；消费点 = field_bank(prompt+onehot)、field_stats（统计分母 = label 宇宙）、s5b raw bank、longitudinal bank、manual_pipeline baseline 编码与共享词表拟合、hgcn 共享词表拟合；审计阶段（event_stats/time_stats/leak audit/presence/scan）保持原始口径。splits 按协议未动（差集 = gt≤0 患者，交集剔除语义正确；重生成待拍板）。测试 298 passed 10 skipped |
@@ -108,3 +110,7 @@
 | T1 | 可用数据集评估 | `6b04cc0` | 2026-09-29 | 评估脚本 + 初版 manifest（Test_0 前身） |
 | G1 | 规格与日志建立 | `a14e01a` | 2026-09-29 | H 系列规格与执行日志（Test_ 系列前身） |
 | — | 前史（19 提交） | `21bf422` … `9f64feb` | 2026-07-27–09-12 | 仓库初始化 → 多数据集集成 → 贪婪部署 → A/B 管线演变与 A 清理 → GDC/CHC 数据接入 → E1/E2 实验组织 |
+
+| G10 | 实验报告恢复具体中文名称 | （未提交） | 2026-11-26 | 按用户纠正，将30份报告及文档目录改为描述性中文名称；编号仅作索引辅助；入口 z_notes/experiments/实验总索引.md；同步文档链接与脚本文档引用，保留Exp04_time及现有结果路径，不改实验内容与数值结果。 |
+
+| G11 | 实验报告统一编号加具体中文名称 | （未提交） | 2026-11-26 | 按用户纠正，为24份当前实验报告文件名和标题补回所属编号，保留完整中文实验名称；同步索引、报告链接与脚本文档路径，不改分组、实验内容和结果。 |

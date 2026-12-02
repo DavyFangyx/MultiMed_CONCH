@@ -1,4 +1,26 @@
-# 字段筛选(field filter)—— 规则2 权威(R0–R6 准入)
+# 字段准入与描述——规则2
+
+## 当前规则（2026-12-02）
+
+分类权威为[GDC 字段分类表](../../ClinicDatasets/field_classification/csv/gdc_portal_field_classification.csv)，先从筛选前原始记录建立注册，再派生用途池。所有入口使用同一版本，不能由旧 bank 或 kept_fields.json 重新决定候选资格。
+
+| 内容 | 当前规则 |
+|---|---|
+| 正式预测输入 | 仅 D/P；O 排除，M 只进入明确声明的研究对照 |
+| 结构研究 | 保留实际可用 D/P/M；O 不进图；标识符、链接仅对齐，时间锚只核验时间 |
+| 时点 | 分类与 landmark 同时检查；D/P 的诊断后取值不得进入基线 |
+| 覆盖率与近常数 | 作为实验一的统计和实验二的研究特征，不以旧 R3/R4 默认阈值硬删 |
+| 完全无变异 | 实值和记录状态均无变化时，注册保留、标不可估计；实值恒定但记录状态变化仍保留 |
+| 别名 | 旧 R5 只登记真实字段与映射，不提前删除；样本等价、R 等价或分箱等价不自动触发去重 |
+| 异常与复用 | 未分类、缺文件或患者/长度不符均报告；新分类、池、编码或协议变化后逐项核验复用，不补齐、截断或伪造 |
+
+研究边界与执行适配见[实现交接](../../experiments/Tests/实现交接_字段分类管线与实验执行.md)。当前已存在分类注册和两池快照，但全部旧训练/搜索入口的适配仍须逐项验收；本次文档更新不声明管线改造或重跑完成。
+
+覆盖率、近常数、管理字段和重复表达的策略由[实验二](../../experiments/Tests/实验二_字段信息结构与预后作用.md)作对照研究，结果经裁定后形成版本化处理规则。实验三等待该策略冻结，再统一应用于候选池、FULL、论文投影、搜索及下游临床分支；当前不因新增研究设计自动恢复旧阈值或自动按等价类去重。
+
+## 历史 R0–R6 说明
+
+下文保留旧筛选实现、产物和决定依据，不能用其中“R3/R4 硬删除、R5 删除别名、R0/R1 名单”覆盖上面的当前规则。冻结 PGC 线沿用其独立契约，不在本次改动范围内。
 
 总览：
 字段准入与编码基座的规则本体。执行层流程一图流见 [`../tcga_pipeline/tcga_pipeline.md`](../tcga_pipeline/tcga_pipeline.md)
@@ -10,7 +32,7 @@
 | 编码基座:先编码后实验、统一 field bank、bank 切片零重编码、臂 = {F 字段组合, T 时间口径} | [`../experiment_list/arm_registry.md`](../experiment_list/arm_registry.md)(臂注册表) |
 | 方案 × 数据集绑定:泛癌种 4 方案 × 全部数据集;HGCN_* 6 方案各绑本癌种 | 执行层引用见 spec §2.4(绑定名单由各方案 fields.json 承载,不硬编码) |
 | PGC 线冻结契约(L0–L5 / D0–D5,外部 SurvPGC 线,与时间轴无关) | [`frozen_schemes_contract.md`](frozen_schemes_contract.md)(本目录) |
-| 探查附录:R4 豁免 / R5 别名的决策依据(2026-10-08,只读探查记录) | [`probe_paper_scheme_interception_20261008.md`](probe_paper_scheme_interception_20261008.md)、[`probe_r5_alias_and_units_20261008.md`](probe_r5_alias_and_units_20261008.md) |
+| 探查附录:R4 豁免 / R5 别名的决策依据(2026-10-08;两篇探查记录已随 2026-11-22 历史清理删除,决策依据保留在 `templates/field_filter_rules.json` 的 `_changelog`) | — |
 | 未决:365/730 landmark 统计缺失时 `run_field_filter` 回退 raw 统计 vs 直接报错 | 执行日志 **D14** 待拍板(执行状态,非规则) |
 
 

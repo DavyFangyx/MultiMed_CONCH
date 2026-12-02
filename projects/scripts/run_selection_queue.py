@@ -16,6 +16,7 @@ for item in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(item))
 
 from common.datasets import load_dataset_configs, resolve_dataset_names
+from common.patient_set import VALID_ENDPOINTS, display_to_study, endpoint_studies, validate_endpoint_for_dataset
 from greedy.clinic import parse_modalities
 from selection.config import DEFAULT_STOP_MODE, STOP_MODES
 from selection.queue import DEFAULT_ROOT, claim, enqueue, move
@@ -24,6 +25,7 @@ from selection.queue import DEFAULT_ROOT, claim, enqueue, move
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Queue-backed E2 subset selection")
     p.add_argument("--dataset", required=True)
+    p.add_argument("--endpoint", choices=VALID_ENDPOINTS, default="OS")
     p.add_argument("--landmark_time", required=True)
     p.add_argument("--algo", required=True)
     p.add_argument("--stop_mode", default=DEFAULT_STOP_MODE, choices=STOP_MODES,
@@ -33,6 +35,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", default="0")
     p.add_argument("--field_bank_dir")
     p.add_argument("--splits")
+    p.add_argument("--label_file")
+    p.add_argument("--results_dir")
     p.add_argument("--out")
     # 统一口径(2026-10-09 用户拍板):全链 max_epochs=12(见 selection/runner.py 同款注释)。
     p.add_argument("--max_epochs", type=int, default=12)
@@ -86,8 +90,13 @@ def main(argv=None) -> int:
     if args.workers < 1:
         parser().error("--workers 必须是正整数")
     datasets = resolve_dataset_names(args.dataset, load_dataset_configs(ROOT / "datasets.json"))
+    if args.dataset == "all":
+        allowed = endpoint_studies(args.endpoint)
+        datasets = [dataset for dataset in datasets if display_to_study(dataset) in allowed]
     if not datasets:
         parser().error("--dataset 解析结果为空（shell 变量未定义时会展开成空串）；请检查 --dataset 取值")
+    for dataset in datasets:
+        validate_endpoint_for_dataset(dataset, args.endpoint)
     landmarks = _landmarks(args.landmark_time)
     analyzers = parse_modalities(args.inner_analyzer)
     queued = []

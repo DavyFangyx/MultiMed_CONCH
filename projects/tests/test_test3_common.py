@@ -1,8 +1,7 @@
 """Test_3 共享口径测试：主集读取（不硬编码）/ 方案绑定 / 路径与命名。
 
 口径：z_notes/Test_series_spec.md §2.4（绑定）、§7（Test_3 产物）、§12 R13
-（主集 = label 患者集有效事件 >= 100，2026-10-09 口径，14 主集；2026-10-12
-label 全表口径重建后 KIRC 175 回归）。
+（本轮仅 OS 癌种，主集 = OS label 患者集有效事件 >= 100）。
 """
 from __future__ import annotations
 
@@ -17,17 +16,19 @@ for item in (ROOT, ROOT / "src", ROOT / "scripts"):
 
 import Test_3_common as C  # noqa: E402
 
-MAIN_14 = [
-    "TCGA-BLCA", "TCGA-BRCA", "TCGA-GBM", "TCGA-HNSC", "TCGA-KIRC", "TCGA-LAML",
-    "TCGA-LGG", "TCGA-LUAD", "TCGA-LUSC", "TCGA-OV", "TCGA-PAAD", "TCGA-SKCM",
-    "TCGA-STAD", "TCGA_LIHC",
-]
+def test_main_datasets_is_current_os_roster():
+    from common.patient_set import DEFAULT_ANALYZER_LABEL_ROOT, OS_STUDIES, display_to_study
 
-
-def test_main_datasets_is_14_roster():
     main = C.main_datasets()
-    # R13 主集 = 14（label 患者集有效事件 >= 100；2026-10-12 重建后 KIRC 175 回归，COAD 95 出主集）
-    assert main == MAIN_14
+    expected = set()
+    for path in DEFAULT_ANALYZER_LABEL_ROOT.glob("tcga_*.csv"):
+        if path.stem in OS_STUDIES:
+            with path.open(newline="") as stream:
+                events = sum(float(row["censorship"]) == 0 for row in csv.DictReader(stream))
+            if events >= 100:
+                expected.add(path.stem)
+    assert {display_to_study(name) for name in main} == expected
+    assert "TCGA-BRCA" not in main and "TCGA-LGG" not in main
     assert main == sorted(main)  # 字典序，产物路径可预期
 
 
@@ -35,6 +36,12 @@ def test_main_datasets_threshold_is_data_driven():
     synth = {"TCGA-X": 100, "TCGA-Y": 99, "TCGA-Z": 101, "CPTAC-PDA": 500}
     assert C.main_datasets(synth) == ["TCGA-X", "TCGA-Z"]
     assert C.main_datasets(synth, threshold=99) == ["TCGA-X", "TCGA-Y", "TCGA-Z"]
+
+
+def test_supplied_event_table_cannot_reintroduce_pfi_or_pcpg():
+    assert C.main_datasets({
+        "TCGA-BRCA": 200, "TCGA-LGG": 200, "TCGA-PCPG": 200, "TCGA-KIRC": 175,
+    }) == ["TCGA-KIRC"]
 
 
 def test_load_n_event_crosscheck_raises_on_mismatch(tmp_path):

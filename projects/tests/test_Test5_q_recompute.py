@@ -549,6 +549,7 @@ def test_make_q_row_columns_and_nan_formatting():
     row = qrec.make_q_row(
         study="tcga_x",
         scheme="SURVPGC__landmark_0",
+        encoding="prompt",
         modality="mlp_clinic_flatten",
         fold=2,
         metrics=metrics,
@@ -556,6 +557,7 @@ def test_make_q_row_columns_and_nan_formatting():
         source="pkl_recompute",
     )
     assert list(row.keys()) == qrec.Q_COLUMNS
+    assert row["encoding"] == "prompt"
     assert row["ibs"] == ""
     assert row["auc24"] == "0.7"
     assert row["abs_diff"] == "0.0"
@@ -564,6 +566,7 @@ def test_make_q_row_columns_and_nan_formatting():
     missing = qrec.make_q_row(
         study="tcga_x",
         scheme="S",
+        encoding="prompt",
         modality="m",
         fold=0,
         metrics=metrics,
@@ -577,7 +580,7 @@ def test_make_q_row_columns_and_nan_formatting():
 # end-to-end smoke on an existing discrete conf (skips when artifacts absent)
 # ---------------------------------------------------------------------------
 
-SMOKE_ROOT = ROOT / "results" / "Test_2b" / "arm_B"
+SMOKE_ROOT = ROOT / "results" / "paper_lm0"
 
 
 @pytest.mark.skipif(

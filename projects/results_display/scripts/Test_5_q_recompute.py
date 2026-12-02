@@ -91,7 +91,7 @@ from utils.survival_metrics import (  # noqa: E402
 )
 
 DEFAULT_RESULTS_ROOTS = ("results/paper_lm0", "results/paper_raw")
-DEFAULT_OUT = "results_display/Test_5_invariance/q_metrics.csv"
+DEFAULT_OUT = "results_display/Exp03_context_dependence/q_metrics.csv"
 DEFAULT_MODALITIES = (
     "mlp_clinic_flatten",
     "snn_clinic_flatten",

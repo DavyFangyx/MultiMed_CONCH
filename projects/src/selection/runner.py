@@ -10,7 +10,7 @@ import numpy as np
 
 from common.paths import dataset_univariate_results_dir, test_results_dir
 
-from .config import MODALITY, parse_seeds, budget_cap_for, STOP_MODES, DEFAULT_STOP_MODE
+from .config import MODALITY, N_FOLDS, parse_seeds, budget_cap_for, STOP_MODES, DEFAULT_STOP_MODE
 from .evaluator import Evaluator
 from .cache import SQLiteCache
 from .references import A0Full, A0bTopK, load_univariate_rows
@@ -33,6 +33,10 @@ def _univariate_paths(dataset, landmark_tag, seed, modality, csv_path=None, conf
     # 2026-10-14 口径:单字段先验根 = results/single_lm0/univariate/(paths.py
     # dataset_univariate_results_dir 同款);旧 Test_1a/arm_t0 布局已归档,不再作为默认。
     root = dataset_univariate_results_dir(dataset, "prompt", landmark_tag) / modality
+    from common.patient_set import endpoint_for_dataset, endpoint_results_root
+
+    if endpoint_for_dataset(dataset) == "PFI":
+        root = endpoint_results_root("PFI") / "univariate" / "prompt" / landmark_tag / dataset / modality
     if int(seed) != 0:
         root = root / f"seed_{seed}"
     return Path(csv_path) if csv_path else root / "field_cindex.csv", Path(config_path) if config_path else root / "run_config.json"
@@ -71,16 +75,17 @@ def run_one(*, algo, seed, fields, inner, output=None, budget=None, cache=None,
             field_index_hash="", split_hashes=(), train_args_hash="", label_hash="",
             dataset="", landmark_tag="", encoding="prompt", modality=MODALITY,
             univariate_scores=None, univariate_folds=None, univariate_rows=None,
-            semantic_embeddings=None, field_indices=None, stop_mode=DEFAULT_STOP_MODE):
+            semantic_embeddings=None, field_indices=None, stop_mode=DEFAULT_STOP_MODE,
+            n_folds=N_FOLDS, run_id=None):
     started = time.perf_counter()
     ev = Evaluator(inner, fields, seed=seed, budget=budget,
                    cache=cache, field_index_hash=field_index_hash, split_hashes=split_hashes,
                    train_args_hash=train_args_hash, label_hash=label_hash,
                    dataset=dataset, landmark_tag=landmark_tag, encoding=encoding,
                    modality=modality,
-                   run_id=f"{getattr(inner, 'dataset', '')}-{seed}", algorithm=algo,
+                   run_id=run_id or f"{getattr(inner, 'dataset', '')}-{seed}", algorithm=algo,
                    jsonl_path=Path(output) / "evaluations.jsonl" if output else None,
-                   field_indices=field_indices)
+                   field_indices=field_indices, n_folds=n_folds)
     if univariate_scores is not None:
         ev.univariate_scores = tuple(univariate_scores)
     if univariate_folds is not None:
@@ -102,7 +107,7 @@ def run_one(*, algo, seed, fields, inner, output=None, budget=None, cache=None,
         payload = dict(result.__dict__)
         payload.update({
             "recommended_cv_c_mean": recommended.cv_c_mean if recommended else (0.5 if not result.recommended_subset else None),
-            "recommended_cv_folds": list(recommended.cv_folds) if recommended else ([0.5] * 5 if not result.recommended_subset else []),
+            "recommended_cv_folds": list(recommended.cv_folds) if recommended else ([0.5] * n_folds if not result.recommended_subset else []),
             "recommended_k": len(result.recommended_subset),
             "cache_hits": ev.cache_hits,
             "failure_count": ev.failures,
@@ -123,8 +128,17 @@ def main(argv=None):
     parser.add_argument("--budget_cap", type=int, default=None,
                         help="Test_6 截断预算上限 min(p(p+1)/2, cap);默认无上限(原全预算口径)")
     parser.add_argument("--seed", default="0")
+    parser.add_argument("--endpoint", default="OS", choices=("OS", "PFI"),
+                        help="生存终点配置；默认 OS。PFI 使用隔离的 CDR 标签与 splits。")
     parser.add_argument("--field_bank_dir", default=None)
     parser.add_argument("--splits", default=None)
+    parser.add_argument("--label_file", default=None, help="覆盖默认 label 文件(如 CDR-PFI 标签)")
+    parser.add_argument(
+        "--results_dir",
+        default=None,
+        help="内层 evaluate.py 结果根目录(如 CDR 隔离根 results_cdr_pfi);"
+        "缺省沿用旧 results/,reuse 机制会命中旧标签结果",
+    )
     parser.add_argument("--out", default=None)
     # 统一口径(2026-10-09 用户拍板):全链 max_epochs=12,与 cindex 链 defaults.conf MAX_EPOCHS=12 对齐;
     # 显式传参而非依赖 evaluate.py 默认(20),防止两链训练配置漂移。
@@ -146,15 +160,22 @@ def main(argv=None):
     from greedy.clinic import ensure_modalities_allowed, parse_modalities
     from greedy.data import load_field_bank, default_analyzer_split_dir
     from common.paths import require_landmark_tag
+    from common.patient_set import endpoint_results_root, validate_endpoint_for_dataset
+
+    endpoint = validate_endpoint_for_dataset(args.dataset, args.endpoint)
+    search_root = test_results_dir("Test_3_search")
+    if endpoint == "PFI":
+        search_root = endpoint_results_root(endpoint) / "Test_3_search"
 
     tag = require_landmark_tag("no_mask" if str(args.landmark_time).lower() in {"none", "off"} else f"landmark_{int(args.landmark_time)}")
     modalities = parse_modalities(args.inner_analyzer)
     ensure_modalities_allowed(args.dataset, modalities)
     bank_dir = Path(args.field_bank_dir) if args.field_bank_dir else dataset_field_bank_dir(args.dataset, "prompt", tag)
-    loaded = load_field_bank(bank_dir, encoding="prompt")
+    encoding = "onehot" if "onehot" in Path(bank_dir).parts else "prompt"
+    loaded = load_field_bank(bank_dir, encoding=encoding)
     fields = tuple(loaded["fields"])
     full_fields = fields
-    split_dir = Path(args.splits) if args.splits else default_analyzer_split_dir(args.dataset)
+    split_dir = Path(args.splits) if args.splits else default_analyzer_split_dir(args.dataset, endpoint=endpoint)
     seeds = parse_seeds(args.seed)
     if args.algo == "ANCHOR_TIMING" and (seeds != [0] or args.dataset not in ANCHOR_TIMING_DATASETS):
         parser.error("ANCHOR_TIMING requires --seed 0 and one of TCGA-BRCA, TCGA-LGG, TCGA-CHOL")
@@ -187,18 +208,23 @@ def main(argv=None):
     if args.out:
         base_root = Path(args.out)
     elif args.algo == "ANCHOR_TIMING":
-        base_root = test_results_dir("Test_3_search") / "timing" / args.dataset / tag
+        base_root = search_root / "timing" / args.dataset / tag
     elif args.anchor_p is not None and args.algo != "ANCHOR":
-        base_root = test_results_dir("Test_3_search") / "anchor" / "prompt" / tag / args.dataset / args.algo
+        base_root = search_root / "anchor" / "prompt" / tag / args.dataset / args.algo
     else:
-        base_root = test_results_dir("Test_3_search") / "prompt" / tag / args.dataset / args.algo
+        base_root = search_root / "prompt" / tag / args.dataset / args.algo
     index_path = bank_dir / "field_index.json"
     index_hash = hashlib.sha256(index_path.read_bytes()).hexdigest() if index_path.exists() else ""
     split_hashes = tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(split_dir.glob("splits_*.csv")))
     from greedy.data import default_label_file_for
-    label_path = default_label_file_for(args.dataset)
-    label_hash = hashlib.sha256(label_path.read_bytes()).hexdigest() if label_path else "missing"
-    cache = SQLiteCache(test_results_dir("Test_3_search") / "cache.sqlite")
+    label_path = default_label_file_for(args.dataset, label_file=args.label_file, endpoint=endpoint)
+    if label_path is None:
+        raise FileNotFoundError(f"{args.dataset}: {endpoint} label file is missing")
+    label_hash = hashlib.sha256(label_path.read_bytes()).hexdigest()
+    results_dir_base = args.results_dir or (
+        str(endpoint_results_root(endpoint)) if endpoint != "OS" else None
+    )
+    cache = SQLiteCache(search_root / "cache.sqlite")
     for modality in modalities:
         base = base_root / modality
         fields = fields_by_modality[modality]
@@ -228,12 +254,14 @@ def main(argv=None):
             inner = ClinicSubsetEvaluator(args.dataset, list(full_fields), None, field_bank_dir=bank_dir,
                                           work_dir=out / "clinic", modality=modality, seed=seed,
                                           max_epochs=args.max_epochs, split_dir=split_dir,
-                                          landmark_tag=tag, conch_python=args.conch_python)
+                                          landmark_tag=tag, conch_python=args.conch_python,
+                                          label_file=str(label_path) if label_path else None,
+                                          results_dir_base=results_dir_base)
             if args.algo == "ANCHOR_TIMING":
                 timing_evaluator = Evaluator(
                     inner, fields, seed=0, budget=budget_for(len(fields)), cache=cache,
                     field_index_hash=index_hash, split_hashes=split_hashes,
-                    train_args_hash=hashlib.sha256(json.dumps({"max_epochs": args.max_epochs, "modality": modality}, sort_keys=True).encode()).hexdigest(),
+                    train_args_hash=hashlib.sha256(json.dumps({"max_epochs": args.max_epochs, "modality": modality, "results_dir": args.results_dir}, sort_keys=True).encode()).hexdigest(),
                     label_hash=label_hash,
                     dataset=args.dataset, landmark_tag=tag, modality=modality,
                     run_id=f"timing-{args.dataset}-{tag}", algorithm=args.algo,
@@ -263,19 +291,20 @@ def main(argv=None):
             result = run_one(algo=args.algo, seed=seed, fields=fields, inner=inner,
                              output=out, budget=run_budget, cache=cache,
                              field_index_hash=index_hash, split_hashes=split_hashes,
-                             train_args_hash=hashlib.sha256(json.dumps({"max_epochs": args.max_epochs}, sort_keys=True).encode()).hexdigest(),
+                             train_args_hash=hashlib.sha256(json.dumps({"max_epochs": args.max_epochs, "results_dir": args.results_dir}, sort_keys=True).encode()).hexdigest(),
                              label_hash=label_hash,
-                             dataset=args.dataset, landmark_tag=tag, encoding="prompt", modality=modality,
+                             dataset=args.dataset, landmark_tag=tag, encoding=encoding, modality=modality,
                              univariate_scores=scores, univariate_folds=folds,
                              univariate_rows=a0b_rows,
                              semantic_embeddings=semantic, field_indices=field_indices,
                              stop_mode=args.stop_mode)
             (out / "run_config.json").write_text(json.dumps({"dataset": args.dataset, "landmark_tag": tag,
-                "encoding": "prompt", "modality": modality, "seed": seed, "val_equals_test": True,
+                "encoding": encoding, "modality": modality, "seed": seed, "val_equals_test": True,
                 "fields": list(fields), "split_dir": str(split_dir.resolve()),
                 "restricted_anchor": args.anchor_p is not None,
                 "p_anchor": args.anchor_p, "stop_mode": args.stop_mode,
-                "budget_cap": args.budget_cap, "effective_budget": run_budget},
+                "budget_cap": args.budget_cap, "effective_budget": run_budget,
+                "endpoint": endpoint},
                 ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(result.__dict__, ensure_ascii=False, default=list))
         if args.algo == "ANCHOR_TIMING":

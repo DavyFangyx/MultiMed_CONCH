@@ -1,28 +1,18 @@
-# Test_ 系列实验规格（Test_1–Test_4 泄露与低估）
+# 实验执行规格（保留历史Test调用标识）
+
+> **历史口径标记（2026-12-02 更新）**：下文 Test/Exp 编号、旧字段池和筛选阈值保留作历史记录。当前顺序为实验一统计、实验二字段信息与预后作用、实验三配置比较、实验四选择稳定性、实验五多模态，见[当前实现交接](../experiments/Tests/实现交接_字段分类管线与实验执行.md)。本轮 OS、landmark_0、seed 0；正式池 D/P，研究池 D/P/M，O 排除，按规则2顶部的当前政策执行。
 
 本文档是 Test_ 系列实验的**执行层口径来源与步骤注册表**。所有执行 agent 必须先读本文档，再读 `z_notes/Test_series_execution_log.md`（执行日志）。**规则协议层（`z_notes/protocol_sum.md` 总纲：规则0 队列与患者筛选 / 规则1 landmark 时间轴 / 规则2 字段处理）是规则本体权威，本文档引用协议层——冲突时以协议层为准（除非执行日志登记了更新的用户拍板），并在执行日志记录冲突与处理方式。
 
-相关文档：项目口径见 `README.md`；三处目录命名公约（configs/results/results_display 以 Test 编号为主键）见 `z_notes/experiment_list/naming_convention.md`；可复用机制见 `z_notes/search_algorithm/Test_6_search_algorithms.md`（搜索算法选型；实现以 `src/selection/` 代码为准，原 E2 设计文档已删除）。
+相关文档：实验导航见 `z_notes/experiments/实验总索引.md`；当前目录与共享配置公约见 `z_notes/experiment_list/naming_convention.md`；可复用机制见 `z_notes/experiments/Exp02_临床字段组合选择/Exp02-method01_字段搜索算法比较.md`（搜索算法选型；实现以 `src/selection/` 代码为准，原 E2 设计文档已删除）。
 
 ---
 
-## 1. 目标
+## 1. 当前实验组织
 
-现有使用临床数据的生存预测工作，在选取临床字段时存在两个缺陷：
+2026-11-26 用户确认：实验组织以[当前实验总索引](experiments/实验总索引.md)为准。研究主干为 Exp01 字段效应与癌种差异、Exp02 字段组合选择、Exp03 字段效应的条件依赖性；时间来源审计、单字段时间处理、组合时间处理统一归入 Exp04_time。旧 Test_4 作为历史四档汇总归档，旧 Test_6 是 Exp02 的搜索方法支撑。
 
-- **无时点约束** → 预测时点之后才产生的信息被纳入、临床模态被高估；
-- **无依据** → 有效字段被遗漏、临床模态被低估。
-
-Test_ 系列实验按两条论证链展开，**Test_1 是动机层**，分别指出"应该做但之前没人做"的两件事：
-
-- **Test_1a**（时间轴链动机）：TCGA clinical 记录自带时间，同一字段在有无 t0 时间口径下 c-index 会实质变化 → 对 clinic 生存分析，按明确协议做字段的时间处理是**应该的**；之前的工作都没有做这种处理（这正是 Test_2 要展示的情况）。
-- **Test_1b**（字段轴链动机）：字段在各个数据集中的预测能力各不相同 → 每个数据集在理论上存在属于自己的最优字段组合 → 针对数据集做合适的字段选择是**应该的**；之前的工作从文献/经验直接拿组合（这正是 Test_3 要展示的"次优"）。
-- **Test_2**（时间轴链主体）证明高估存在：2a 审计（定量泄露占比）+ 2b 去泄露对照（控制变量，唯一差异 = landmark mask）。
-- **Test_3**（字段轴链主体）在去泄露字段池上证明低估存在：贪婪搜索最优组合 vs 各工作去泄露后的组合——**收回** Test_1b 提出的"各数据集有各自最优组合"。
-- **Test_4 四档对照表**（非实验）：报告值 / 去泄露值 / 可达值 / 原始可达值四档对照，分别收口两条链——报告−去泄露与原始可达−可达 = 时间轴链收口（高估量），报告−原始可达与去泄露−可达 = 字段轴链收口（低估量）。
-- **Test_5** 不变性（编码 / 模型 / 指标轴）——规格见 §8bis（用户 2026-10-03 确认后落地）；数据轴（外部数据集 CPTAC、MMRF 等）不在本阶段（§2.4）。
-
-本阶段执行 Test_0、Test_1（动机）、Test_2（高估）、Test_3（低估）、Test_5（不变性，§8bis）；Test_4 是 Test_2+Test_3 的汇总产物表。
+本文以下 Test_1a/1b/2a/2b/3/5/6 名称保留为既有脚本、队列和配置的执行标识，不代表当前研究层级。字段机制补充按总索引归属，多模态五项集中在 Exp03。仅调整组织与路径，不改变既有队列、输入、模型、训练、评价量和验收判据。
 
 ## 2. 锁定口径
 
@@ -86,16 +76,16 @@ leak_rate(f, D) = #{患者: 该患者实际进入模型的值来自 t_hi > 0 的
 | P1 | A_pipeline `--landmark_time` 扩展 + 冒烟自检 | 自检报告 | **决策点 P1** 自检通过后放量 |
 | T4 | Test_2b 批跑（14 主集） | `results/{paper_raw,paper_lm0}/` | 异常 → 回推事件统计 |
 | T11/T13 | Field Bank 模板补全 + landmark 变体生成 + univariate 补跑（t0 臂，Test_1a/1b 数据源） | `outputs/*/field_bank/`、`results/single_lm0/univariate/` | 模板人工填写进度 |
-| T13 | **Test_1a** 对照臂（mask off，`raw` 变体）+ Δc_field 表 | `results/single_raw/`、`results_display/Test_1a_field_level/` | 依赖 Test_2a 审计出 leak_rate 列 |
-| T11 | **Test_1b** 各数据集 Cindex 分布 + 跨数据集字段分布 + top-k 重叠度 | `results_display/Test_1b_dataset_cindex/` | top-k 的 k 取值 |
+| T13 | **Test_1a** 对照臂（mask off，`raw` 变体）+ Δc_field 表 | `results/single_raw/`、`results_display/Exp04_time/time02_single_field/` | 依赖 Test_2a 审计出 leak_rate 列 |
+| T11 | **Test_1b** 各数据集 Cindex 分布 + 跨数据集字段分布 + top-k 重叠度 | `results_display/Exp01_field_effects/` | top-k 的 k 取值 |
 | T14 | Test_3 贪婪批跑（主集）+ 两臂对照（原三臂，T31 更名） | Δc、遗漏字段清单 | **T5/T25** 最优组合口径（sig_stop vs best → gain-only） |
-| T23 | Test_4 四档对照表（收口，非独立实验） | `results_display/Test_4_four_tiers/` | — |
+| T23 | Test_4 四档对照表（收口，非独立实验） | `results_display/archive/old_Test_4_four_tiers/` | — |
 | D9 | 回推 Test_0 manifest v2（Test_5 规格已提前落地，见 §8bis） | manifest v2 | **D9** 数据集降级/剔除逐项确认 |
 | T20 | **Test_5 规格落地 + HGCN 产物备份**（§8bis） | 仓库外备份 + 校验记录 | **T21** 路线 A、多模态子集 4 个——已确认（2026-10-03） |
 | P3/P4/P7 | Q 指标修复（对齐 SurvPGC）+ 离线重算 | `Clinic_Analyzer/utils/survival_metrics.py`、`results_display/scripts/Test_5_q_recompute.py`、`q_metrics.csv` | 在线 vs 离线 diff=0 |
 | P5 | HGCN 编码落地（hgcn_clinic 任意 scheme + landmark 支持，pkl 格式不变）+ L0-L5 等价性回归 | 扩展后的 hgcn_clinic.py、L0-L5 diff=0 报告 | **P6** 等价→放行 / 不等价→冻结 |
 | P8/T22 | onehot_ordinary 编码产物 + Test_5 conf 批跑（E_time/E_field/M_time/M_field）——训练限 **GPU 0–3**（公共服务器 4 卡上限，用户 2026-10-03），Test_3 收尾后启动 | `outputs/*/field_bank/onehot/`、`Clinic_Analyzer/configs/`、`results/Test_5_invariance/` | — |
-| T28 | Test_5 报告（不变性矩阵收口） | `results_display/Test_5_invariance/` | **T28** 与 Test_4 四档表衔接 |
+| T28 | Test_5 报告（不变性矩阵收口） | `results_display/Exp03_context_dependence/` | **T28** 与 Test_4 四档表衔接 |
 
 依赖：T3 → T1 → T2 → P1 → T4；T1 →（数据源 T11/T13）→ T14 → T23；T4/T14 异常 → D9。Test_1a 的 leak_rate 交叉列依赖 Test_2a 出数——**编号顺序 ≠ 执行顺序**，Test_1a 先出 c(off)/c(t0)/Δc_field，leak_rate 列后填。Test_5 链：T20 → P3/P4/P7 → P5 → P8/T22 → T28；T20 不依赖 T14/T23 收尾，但 P8/T22 批跑与 Test_3 续跑共享 GPU/队列资源，执行时协调。
 
@@ -201,7 +191,7 @@ results/Test_2a_leak_audit/
                                    #   greedy.embeddings.subset_scheme_name([field_idx])，
                                    #   schema 对齐 results_display/scripts/Test_1a_field_level.py
   leak_audit_summary.csv           # (dataset, scheme) 级聚合 + n_event 并列
-results_display/Test_2a_leak_audit/ # 图: 每工作×癌种泄露占比、逐字段泄露率热图
+results_display/Exp04_time/time01_leak_audit/ # 图: 每工作×癌种泄露占比、逐字段泄露率热图
 ```
 
 新代码：`src/leak/`（`provenance.py` 值来源追溯引擎、audit.py、cli.py）+
@@ -216,7 +206,7 @@ results_display/Test_2a_leak_audit/ # 图: 每工作×癌种泄露占比、逐�
   - 臂 off：同患者集（排除 gt≤0，与 Test_2b 臂 B 一致）、取值 **mask 关闭** → c(field, off)；
   - 臂 t0：同患者集、mask 开 → c(field, landmark_0)；
   - Δc_field = c(off) − c(t0)，与 Test_2a 审计的 leak_rate 交叉。
-- **产物**：`results_display/Test_1a_field_level/`：leak_rate × c(off) × c(t0) × Δc_field 交叉表（逐 dataset 与跨数据集聚合）+ 散点/热图（x=leak_rate, y=Δc_field）；输出"理论上能动组合 Δc 的字段清单"（leak_rate 高且 |Δc_field| 非平凡）。
+- **产物**：`results_display/Exp04_time/time02_single_field/`：leak_rate × c(off) × c(t0) × Δc_field 交叉表（逐 dataset 与跨数据集聚合）+ 散点/热图（x=leak_rate, y=Δc_field）；输出"理论上能动组合 Δc 的字段清单"（leak_rate 高且 |Δc_field| 非平凡）。
 - **实现**：新增 field bank 变体 `raw`（字段列表 = landmark_0 kept，取值 mask 关闭，提取 landmark=False），univariate 评估两臂共用同患者集（复用派生 label 机制（P1），gt≤0 排除）。
 - **验收**：抽查 3 个 (dataset, field) 手算一致；两臂患者集逐位一致；交叉表与 Test_2a 审计 leak_rate 数值一致。
 
@@ -242,7 +232,7 @@ results_display/Test_2a_leak_audit/ # 图: 每工作×癌种泄露占比、逐�
   1. **各数据集单字段 c-index 分布**（原 E1 Fig2 升级版）：per-dataset 单字段 c-index 条形/分布图（仅 14 主集，T40 补降级，不再分层）；
   2. **同一字段跨数据集 c-index 分布**：量化字段能力随数据集的变异（对公共字段）；
   3. **top-k 字段重叠度**：各数据集按单字段 c-index 取 top-k（建议 k ∈ {5, 10, 20}，决策点 T11）后两两/整体重叠，重叠低 = 最优组合确实因数据集而异。
-- **产物**：`results_display/Test_1b_dataset_cindex/`（图 + 聚合表）；脚本 `results_display/scripts/Test_1b_dataset_cindex.py`（由原 `E1_Fig2_Single-field c-index.py` 重命名扩展）。
+- **产物**：`results_display/Exp01_field_effects/`（图 + 聚合表）；脚本 `results_display/scripts/Test_1b_dataset_cindex.py`（由原 `E1_Fig2_Single-field c-index.py` 重命名扩展）。
 - **验收**：同输入重跑 diff=0；抽查 3 个 (dataset, field) 与 `field_cindex.csv` 手算一致；与数据集分档协议分档并列 n_event。
 
 ## 6. Test_2b 规格
@@ -298,13 +288,13 @@ reach  : 贪婪最优组合 × landmark_0   (可达值;fields 由搜索结果生
 
 ### 7.3 产物
 
-`results/greedy_lm0/`（搜索 result.json 树、cache.sqlite、compare/、two_arm.csv、missed_fields.csv）+ `results_display/Test_3_greedy_vs_works/`（图）。
+`results/greedy_lm0/`（搜索 result.json 树、cache.sqlite、compare/、two_arm.csv、missed_fields.csv）+ `results_display/Exp02_field_selection/`（图）。
 
 ## 8. Test_4 四档对照表（非实验，收口 Test_2+Test_3）
 
 - **定位**（用户指令 2026-10-02）：Test_4 不是独立实验，只是 Test_2（高估链）与 Test_3（低估链）的**汇总产物表**——一个 Test 可以对应多张表，表本身不占实验命题。四个对照分别收口两条链：报告−去泄露与原始可达−可达 = 时间轴链收口；报告−原始可达与去泄露−可达 = 字段轴链收口。
 - **3a 四档表**：每 (dataset, work) 一行（dataset = 14 主集——纯消费 2b/3 产物，低档无生产方 → 无行）：报告值（`work_raw_{work}_{ds}`）、去泄露值（`work_lm0_{work}_{ds}`）、可达值（`greedy_lm0_{ds}`，缺臂回退搜索 best_cv_c_mean）、原始可达值（`greedy_raw_{ds}`，未训 = pending）、档间 Δ；并列 n_event / event_rate / 每折事件数。
-- 产物：`results_display/Test_4_four_tiers/`。
+- 产物：`results_display/archive/old_Test_4_four_tiers/`。
 
 ## 8bis. Test_5 规格（不变性：编码 / 模型 / 指标轴）
 
@@ -363,7 +353,7 @@ Clinic_Analyzer 现有 `utils/core_utils.py::_calculate_metrics`（:535-617）6 
 
 - 控制变量审计：每 conf 唯一差异 = 被换轴；重跑 diff=0。
 - 统计口径：方向一致率（Test_2b 的 10/15 同款）+ paired Wilcoxon（Test_3 sig_stop 同款）。
-- 产物：`results/Test_5_invariance/{E_time,E_field,M_time,M_field}/`、`results_display/Test_5_invariance/`（Main_invariance_matrix 3 链 × 3 轴收口 + Main_topk_overlap + E/M/Q 分轴链 Δ 配对头条图/表 + Appx 水平对照 + Meta 数据源审计；口径 = 链 Δ 配对，非水平对照，2026-10-15 拍板）；命名全程 `test_5_{子检查}`（configs / results / results_display）。
+- 产物：`results/Test_5_invariance/{E_time,E_field,M_time,M_field}/`、`results_display/Exp03_context_dependence/`（Main_invariance_matrix 3 链 × 3 轴收口 + Main_topk_overlap + E/M/Q 分轴链 Δ 配对头条图/表 + Appx 水平对照 + Meta 数据源审计；口径 = 链 Δ 配对，非水平对照，2026-10-15 拍板）；命名全程 `test_5_{子检查}`（configs / results / results_display）。
 
 ## 9. Git 提交协议
 

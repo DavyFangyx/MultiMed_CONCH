@@ -22,7 +22,7 @@
   - scripts/Test_3_common.py（主集名单 / 方案绑定 / n_event；硬编码禁令 R13）
   - templates/manual_schemes/{work}/fields.json（工作组合字段数）
 
-输出（默认 results_display/Test_4_four_tiers/；Main_ 前缀 = 头条）：
+输出（默认 results_display/archive/old_Test_4_four_tiers/；Main_ 前缀 = 头条）：
   - Main_four_tiers.csv   每 (dataset, work) 一行四档对照 + 档间 Δ(数据集 → 方案排序)
   - Main_four_tiers.png   头条柱状图：逐数据集四档均值（报告/去泄露/可达/原始可达）
   - Appx_four_tiers_by_work.png 附录柱状图：逐工作四档均值（跨可达值就绪数据集聚合）
@@ -501,8 +501,8 @@ def check_out_dir_inventory(out_dir: Path, written: list[Path]) -> None:
 # --------------------------------------------------------------------------- 主流程
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Test_4 四档对照汇总表（纯汇总）")
-    ap.add_argument("--out", default=str(REPO_ROOT / "results_display" / "Test_4_four_tiers"),
-                    help="产物目录（默认 results_display/Test_4_four_tiers）")
+    ap.add_argument("--out", default=str(REPO_ROOT / "results_display" / 'archive/old_Test_4_four_tiers'),
+                    help="产物目录（默认 results_display/archive/old_Test_4_four_tiers）")
     ap.add_argument("--audit", action="store_true", help="生成后抽查前 2 行四档数值")
     args = ap.parse_args(argv)
 

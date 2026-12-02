@@ -98,10 +98,15 @@ def load_n_event(manifest_csv: Path | str = MANIFEST_CSV,
 
 def main_datasets(n_event: dict[str, int] | None = None, *, threshold: int = MAIN_N_EVENT_MIN) -> list[str]:
     """数据集分档协议主集：TCGA 中 label 患者集有效事件 >= threshold，字典序（不硬编码名单）。"""
-    from common.patient_set import main_datasets_by_label_events
+    from common.patient_set import PFI_STUDIES, display_to_study, main_datasets_by_label_events
 
     if n_event is not None:
-        names = sorted(name for name, value in n_event.items() if tcga_prefix(name) and value >= threshold)
+        names = sorted(
+            name for name, value in n_event.items()
+            if tcga_prefix(name) and value >= threshold
+            and display_to_study(name) not in PFI_STUDIES
+            and display_to_study(name) != "tcga_pcpg"
+        )
         if not names:
             raise SystemExit(f"[test_3] 主集为空（label 患者集有效事件 >= {threshold}）")
         return names

@@ -1,7 +1,9 @@
+> 2026-11-26 当前命名：研究报告与展示归属以[实验总索引](../experiments/实验总索引.md)为准，使用 Exp01_field_effects、Exp02_field_selection、Exp03_context_dependence、Exp04_time。独立字段结果采用相同主从层级；共享训练配置、脚本入口与run_id保留原Test标识。以下保留既有配置接口约定，不能据此恢复旧研究层级。
+
 # 命名公约:配置口径(2026-10-14 用户拍板)
 
 本文档是实验目录命名的**唯一公约来源**。配置语义模型(配置=因子元组、实验=配置组)
-见同目录 [experiment_list.md](experiment_list.md)「配置口径架构」节;**臂(实验条件)命名的唯一来源 =
+见同目录 [臂注册表](arm_registry.md)；当前实验主从关系见[实验总索引](../experiments/实验总索引.md)。**臂(实验条件)命名的唯一来源 =
 [arm_registry.md](arm_registry.md)**(语义名 + 短标签 + 条件元组;字母代号 A/B/Bp/C 已退役)。
 本页只回答「某个配置/实验的产物在三处叫什么」。
 
@@ -14,8 +16,7 @@
 2. **实验 = 配置组**:Test 只声明需要哪些配置(enqueue 模板生成 conf);conf 名自带
    家族区分,`Clinic_Analyzer/configs` 统一四桶 `queue/ running/ done/ failed/`
    (不按实验拆目录,`parked/`、`retry_state.json` 按需)。
-3. **results_display/ 按 Test 编号**:展示层是配置的**消费者**,每个 Test 只挑它
-   声明的配置组做对比/画图,不互相读对方中间产物。
+3. **results_display/ 按 Exp 主从关系**:展示层是配置的**消费者**，Exp01–Exp03、Exp04_time 与历史汇总归档分别收纳相应图表；每个实验只消费已声明配置，不复制共享训练结果。
 
 ## 现行对照表(配置口径)
 
@@ -29,7 +30,7 @@
 | `results/` | `leak_audit` | Test_2a 泄露审计 |
 | `results/` | `labels` / `logs` / `backup` | landmark 结局共享资产 / exp_queue 日志 / 迁移前旧树(只读冻结) |
 | `Clinic_Analyzer/configs/` | 四桶 + conf 名 | 全部实验共享;家族目录不拆(flat 布局) |
-| `results_display/` | `Test_N` | 保持不变(消费者侧;`Test_1a_field_level` 等) |
+| `results_display/` | `Exp01_field_effects` / `Exp02_field_selection` / `Exp03_context_dependence` / `Exp04_time` / `archive` | 当前研究主从结构；独立字段结果在 `results/field_signal/` 采用同一归属层级 |
 
 保持不变:`outputs/`(按 dataset 组织的编码侧,field bank 基座)、`rawdata_stats/`。
 
@@ -37,7 +38,7 @@
 
 - 历史 run_config.json 里写死的旧 results 路径字面量由 `src/common/paths.py` 的
   `LEGACY_TO_TEST_RESULTS` 改写兜底(展示脚本 remap),正常路径不再依赖回退。
-- 旧名字符串只允许出现在 `paths.py` 的 LEGACY 常量与本文档「历史口径」节。
+- 历史Test标识保留在执行入口、共享配置、run_id与真实历史记录中；当前独立结果与展示使用Exp路径。旧字段结果路径仅以相对软链兼容在途进程与历史记录。
 - `z_notes/Test_series_execution_log.md` 只追加,不修改历史条目。
 
 ## 历史口径(Test 编号,2026-10-14 退役,只读留档)

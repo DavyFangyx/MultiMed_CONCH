@@ -74,10 +74,14 @@ def main_datasets() -> list[str]:
 
 def datasets_for(arm: "Arm", override: str | None = None) -> list[str]:
     """臂的数据集名单（R13 主集；--datasets 覆盖供冒烟/调试）。"""
+    from common.patient_set import validate_endpoint_for_dataset
+
     if override:
         names = [x.strip() for x in str(override).split(",") if x.strip()]
         if not names:
             raise SystemExit("[exp_queue] --datasets 为空")
+        for dataset in names:
+            validate_endpoint_for_dataset(dataset, "OS")
         return names
     if arm.dataset_source == "main":
         return main_datasets()
@@ -214,10 +218,9 @@ _ARM_2B = Arm(
     results_root=RESULTS / "paper_lm0",
     dataset_source="slice_grid",
     workers_default=8,
-    extras={"done_expected": 240,   # 60 combos(14 主集 × 4 泛癌种 + 4 HGCN 绑定)× 2 臂 × 2 分析器
-            "cindex_results_root": None,          # None = cindex 默认
+    extras={"cindex_results_root": None,          # None = cindex 默认
             "log_dir": RESULTS / "logs"},
-    note="Test_2b 网格（14 主集 × 4 泛癌种 + 4 HGCN 绑定;F×T 臂方案,训练时解析,不分波次）",
+    note="Test_2b 网格（动态 OS 主集 × 泛癌种方案及 HGCN 绑定；F×T 臂方案）",
 )
 
 # --- cindex：Test_3 两臂 ----------------------------------------------------
@@ -232,6 +235,41 @@ _ARM_3ARMS = Arm(
     extras={"cindex_results_root": RESULTS,      # 逐字同 Test_3_arms._cindex_jobs
             "log_root": RESULTS / "logs"},
     note="deleak（work_lm0_{work}_{ds}）/ reach（greedy_lm0_{ds}）cindex 投放,训练时解析",
+)
+
+
+# --- cindex：Exp01-ext08 全字段臂 ------------------------------------------
+
+_ARM_EXT08_FULL = Arm(
+    name="exp01_ext08_full", backend="cindex", tag="exp01_ext08",
+    queue_root=config_family_dir("exp01_ext08_full"),
+    results_root=RESULTS / "field_signal" / "Exp01_field_effects" / "extensions" / "ext08_full_vs_greedy",
+    dataset_source="main",
+
+    workers_default=1,
+    extras={"cindex_results_root": RESULTS / "field_signal" / "Exp01_field_effects"
+            / "extensions" / "ext08_full_vs_greedy",
+            "log_root": RESULTS / "logs"},
+    note="Exp01-ext08 全字段臂(full_lm0_{ds} = bank 全部字段 × landmark_0 × mlp_clinic_flatten;"
+         "对照 = greedy_lm0 已有结果,不重训)",
+)
+
+
+# --- cindex：Exp01-ext09 整段联合编码臂 -------------------------------------
+
+_ARM_EXT09_JOINT = Arm(
+    name="exp01_ext09_joint", backend="cindex", tag="exp01_ext09",
+    queue_root=config_family_dir("exp01_ext09_joint"),
+    results_root=RESULTS / "field_signal" / "Exp01_field_effects" / "extensions" / "ext09_joint_vs_perfield",
+    dataset_source="main",
+
+    workers_default=1,
+    extras={"cindex_results_root": RESULTS / "field_signal" / "Exp01_field_effects"
+            / "extensions" / "ext09_joint_vs_perfield",
+            "log_root": RESULTS / "logs"},
+    note="Exp01-ext09 整段联合编码臂(joint_lm0_{ds} = 贪婪推荐子集拼一段 × landmark_0 × "
+         "mlp_clinic_flatten;数据源 = joint_prompt bank,训练时不切片;"
+         "对照 = greedy_lm0 逐字段编码已有结果,不重训)",
 )
 
 
@@ -270,13 +308,16 @@ def _test5_arm(sub: str, note: str) -> Arm:
 
 _ARM_E_TIME = _test5_arm("E_time", "E→onehot_ordinary 复现时间轴链对照 {report/deleak} × mlp_clinic_flatten + reach_raw(第三臂对 {reach_raw,reach} 时间侧)")
 _ARM_E_FIELD = _test5_arm("E_field", "E→onehot_ordinary 复现字段轴链对照 {deleak/reach}")
-_ARM_M_TIME = _test5_arm("M_time", "M→snn_clinic_flatten（14 主集 ∪ COAD/KIRP）+ survgc_f/survpc_f/survpgc_f（registry 多模态 5 集）复现时间轴链对照")
+_ARM_M_TIME = _test5_arm("M_time", "M→snn_clinic_flatten（OS 主集 ∪ registry 的 OS 癌种）及对应多模态模型复现时间轴链对照")
 _ARM_M_FIELD = _test5_arm("M_field", "M→clinic_cox 复现字段轴链对照 {deleak/reach} + reach_raw(第三臂对 {reach_raw,reach} 时间侧)")
+_ARM_EM_FIELD = _test5_arm("EM_field", "2×2 交叉格子补全:onehot×clinic_cox 字段轴链对照 {deleak/reach} + reach_raw(与 M_field 同臂,仅编码换 onehot bank)")
 
 # --- search：Test_3 搜索 / Test_6 试点 ---------------------------------------
 
 
-def search_cli() -> Path:
+def search_cli(arm: "Arm" | None = None) -> Path:
+    if arm is not None and arm.extras.get("cli"):
+        return Path(arm.extras["cli"])
     return SCRIPTS / "run_selection_queue.py"
 
 
@@ -339,15 +380,52 @@ _ARM_T6_SEARCH = Arm(
             "report_script": "run_bakeoff_report.py",
             "report_argv": ["--results-root", "results/Test_6_search/prompt",
                             "--extra-roots", "results/greedy_lm0/search"]},
-    note="Test_6 试点 3 数据集 × 8 算法（经统一 run 执行；GPU 由调用方 CUDA_VISIBLE_DEVICES 控制）",
+    note="Test_6 试点按 OS 配置筛选 × 8 算法（经统一 run 执行）",
+)
+
+
+def nested_search_argv(dataset: str, workers: int | None = None) -> list[str]:
+    """嵌套 CV 搜索作业 argv（Exp02-method02;cap 固定 500 与 Test_6 同口径）。"""
+    return [
+        sys.executable, str(SCRIPTS / "run_nested.py"),
+        "--dataset", dataset,
+        "--landmark_time", "0",
+        "--seed", "0",
+        "--budget_cap", str(T6_BUDGET_CAP),
+        "--out", f"results/nested_lm0/search/{dataset}",
+        "--workers", str(T6_WORKERS if workers is None else workers),
+    ]
+
+
+_ARM_NESTED_SEARCH = Arm(
+    name="nested_search", backend="search", tag="nested",
+    queue_root=config_family_dir("nested_search"),
+    results_root=RESULTS / "nested_lm0",
+    dataset_source="main",
+    workers_default=T6_WORKERS,
+    extras={"landmark": "0", "cli": SCRIPTS / "run_nested.py",
+            "argv": nested_search_argv},
+    note="嵌套交叉验证:外层 5 折评估,内层在训练患者上贪心搜索（动态 OS 主集）",
+)
+
+_ARM_NESTED_ARMS = Arm(
+    name="nested_arms", backend="cindex", tag="nested_arms",
+    queue_root=config_family_dir("nested_arms"),
+    results_root=RESULTS / "nested_lm0",
+    dataset_source="main",
+    workers_default=2,
+    extras={"cindex_results_root": RESULTS / "nested_lm0",
+            "cindex_conf_prefix": "nested_"},
+    note="嵌套对照臂:论文 4 方案 + FULL 在统一划分上重跑(variant deleak/full;固定子集无选择,5 折 CV 即无偏)",
 )
 
 ARM_REGISTRY: dict[str, Arm] = {
     arm.name: arm for arm in (
         _ARM_T0, _ARM_1B, _ARM_OFF,
-        _ARM_2B, _ARM_3ARMS, _ARM_T4,
-        _ARM_E_TIME, _ARM_E_FIELD, _ARM_M_TIME, _ARM_M_FIELD,
+        _ARM_2B, _ARM_3ARMS, _ARM_T4, _ARM_EXT08_FULL, _ARM_EXT09_JOINT,
+        _ARM_E_TIME, _ARM_E_FIELD, _ARM_M_TIME, _ARM_M_FIELD, _ARM_EM_FIELD,
         _ARM_T3_SEARCH, _ARM_T6_SEARCH,
+        _ARM_NESTED_SEARCH, _ARM_NESTED_ARMS,
     )
 }
 
@@ -356,9 +434,12 @@ ARM_ALIASES = {
     "1a_t0": "test_1a_t0", "1a_off": "test_1a_off", "1b": "test_1b",
     "4": "test_4",
     "2b": "test_2b", "3arms": "test_3_arms", "3search": "test_3_search",
-    "6search": "test_6_search", "2b_arms": "test_2b", "3_arms": "test_3_arms",
+    "6search": "test_6_search", "nested": "nested_search", "narms": "nested_arms",
+    "2b_arms": "test_2b", "3_arms": "test_3_arms",
     "E_time": "test_5_E_time", "E_field": "test_5_E_field",
     "M_time": "test_5_M_time", "M_field": "test_5_M_field",
+    "EM_field": "test_5_EM_field",
+    "ext08": "exp01_ext08_full", "ext09": "exp01_ext09_joint",
 }
 
 # 组别名：一次带上一族（旧脚本的"全部子检查/三臂一起"用法）
@@ -542,7 +623,7 @@ T2B_ARMS = {"raw": "none", "lm0": "0"}
 
 
 def paper_work_combos() -> list[tuple[str, str]]:
-    """paper 全量组合:14 主集 × (4 泛癌种 + HGCN 绑定)。主集 = label 派生(main_datasets)。
+    """paper 全量组合:OS 主集 × (4 泛癌种 + HGCN 绑定)。主集从 label 派生。
 
     2026-10-13 用户拍板:删波次分层(历史遗留,训练只在主集,波次产不出任何 conf),
     全部实验只跑主集;Test_0 manifest 亦随之退役。
@@ -597,7 +678,7 @@ def paper_arm_jobs(arm: Arm, combos: list[tuple[str, str]], t: str) -> list[dict
 def cmd_2b_enqueue(arm: Arm, opts) -> None:
     from manual_pipeline.cindex import enqueue_cindex_jobs
 
-    # 一条命令投完整个 2b:14 主集 × 60 组合 × 两臂(raw/lm0) × 2 分析器 = 240 confs。
+    # 一条命令投完整个 2b：动态 OS 方案组合 × 两臂(raw/lm0) × 两个分析器。
     combos = paper_work_combos()
     if opts.datasets:
         allow = set(datasets_for(arm, opts.datasets))
@@ -627,9 +708,9 @@ def cmd_2b_enqueue(arm: Arm, opts) -> None:
 # --- Test_3 两臂(enqueue 模板;汇总在 results_display/scripts/Test_3_arms_summarize.py)---
 
 def t3_scheme_pairs(arm: Arm, variant: str, datasets: list[str]) -> list[tuple[str, str, str | None]]:
-    """F×T 臂方案对(variant: deleak | reach | reach_best;旧名 b/ksig/best 兼容)。"""
+    """F×T 臂方案对(variant: deleak | reach | reach_best | full | joint;旧名 b/ksig/best 兼容)。"""
     import Test_3_common as C
-    from manual_pipeline.arm_names import greedy_scheme_name, work_scheme_name
+    from manual_pipeline.arm_names import full_scheme_name, greedy_scheme_name, joint_scheme_name, work_scheme_name
 
     variant = {"b": "deleak", "ksig": "reach", "best": "reach_best"}.get(variant, variant)
     pairs: list[tuple[str, str, str | None]] = []
@@ -637,6 +718,10 @@ def t3_scheme_pairs(arm: Arm, variant: str, datasets: list[str]) -> list[tuple[s
         if variant == "deleak":
             for _d, work in C.work_pairs([dataset]):
                 pairs.append((dataset, work_scheme_name(work, dataset, "lm0"), work))
+        elif variant == "full":
+            pairs.append((dataset, full_scheme_name(dataset), None))
+        elif variant == "joint":
+            pairs.append((dataset, joint_scheme_name(dataset), None))
         else:
             if not C.search_result_json(dataset).exists():
                 print(f"[{arm.tag}][arms] 缺搜索 result.json(reach 臂跳过,先跑 Test_3 搜索): "
@@ -660,7 +745,7 @@ def t3_cindex_jobs(arm: Arm, dataset: str, scheme: str) -> list[dict]:
         baseline_out=str(ROOT / "outputs"),
         encoding="text",
         modalities=[C.ANALYZER],
-        conf_prefix="",          # 语义名(无家族前缀):与 test_2b/test_4 同配置同名,判重共享
+        conf_prefix=arm.extras.get("cindex_conf_prefix", ""),
         results_root=arm.extras["cindex_results_root"],
         seed=C.SEED,
         landmark_tag=f"landmark_{C.LANDMARK_TIME}",
@@ -785,11 +870,14 @@ def cmd_t5_enqueue(arm: Arm, opts) -> int:
 
     load_all_schemes()
     datasets = datasets_for(arm, opts.datasets)
-    if arm.sub in ("E_time", "E_field", "M_time", "M_field"):
+    if arm.sub in ("E_time", "E_field", "M_time", "M_field", "EM_field"):
         # 2026-10-15 用户拍板：多模态对比固定 registry 5 集，不按主集筛；
         # Test_5 四子检查统一 16 集口径（COAD/KIRP 加入），单模态-多模态同集对比。
         # E_field/M_field 的 reach 臂在 COAD/KIRP 无搜索产物 → 自动 skip（先跑 Test_3 搜索）。
         datasets = C5.with_multimodal_studies(datasets)
+        from common.patient_set import OS_STUDIES, display_to_study
+
+        datasets = [dataset for dataset in datasets if display_to_study(dataset) in OS_STUDIES]
     only = tuple(opts.only or ())
     missing = t5_missing_encodings(arm, datasets)
     jobs = C5.build_jobs(arm.sub, datasets, conf_filters=only)
@@ -820,29 +908,31 @@ def cmd_t5_enqueue(arm: Arm, opts) -> int:
 # search backend（selection/queue.py；Test_3 搜索 / Test_6 试点）
 # ===========================================================================
 
-_RUNNER_MODULE = None
+_RUNNER_MODULES: dict[str, object] = {}
 
 
-def runner_module():
+def runner_module(arm: "Arm" | None = None):
     """加载 drainer 模块，借用它的 parser——job_key 哈希全部 argparse 字段，
     手抄默认值极易漂移，故直接复用同一 parser 保证逐位一致（照抄
     旧 watch 的 parser 复用姿势,经统一 run 逐 conf 执行）。"""
-    global _RUNNER_MODULE
-    if _RUNNER_MODULE is None:
-        path = search_cli()
-        spec = importlib.util.spec_from_file_location("run_selection_queue", path)
+    path = search_cli(arm)
+    if str(path) not in _RUNNER_MODULES:
+        spec = importlib.util.spec_from_file_location(path.stem, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        _RUNNER_MODULE = module
-    return _RUNNER_MODULE
+        _RUNNER_MODULES[str(path)] = module
+    return _RUNNER_MODULES[str(path)]
 
 
 def search_units(arm: Arm) -> list[tuple[str, tuple]]:
-    """[(dataset, extra…)]：extra 逐臂不同（Test_3 无；Test_6 为 algo）。"""
+    """[(dataset, extra…)]：extra 逐臂不同（Test_3/nested 无；Test_6 为 algo）。"""
     if arm.dataset_source == "main":
         return [(ds, ()) for ds in main_datasets()]
     if arm.dataset_source == "t6_grid":
-        return [(ds, (algo,)) for ds in T6_DATASETS for algo in T6_ALGOS]
+        from common.patient_set import OS_STUDIES, display_to_study
+
+        return [(ds, (algo,)) for ds in T6_DATASETS
+                if display_to_study(ds) in OS_STUDIES for algo in T6_ALGOS]
     raise SystemExit(f"[exp_queue] 臂 {arm.name} 的 search 网格未实现: {arm.dataset_source}")
 
 
@@ -859,7 +949,7 @@ def search_job(arm: Arm, dataset: str, extra: tuple, workers: int | None = None,
     from selection.queue import _payload
 
     argv = search_argv_for(arm, dataset, extra, workers, budget_cap)
-    args = runner_module().parser().parse_args(argv[2:])
+    args = runner_module(arm).parser().parse_args(argv[2:])
     payload = _payload(args)
     payload.pop("dataset", None)
     payload.pop("landmark_time", None)
@@ -879,7 +969,14 @@ def cmd_search_enqueue(arm: Arm, opts, *, root: Path | None = None) -> str:
     # job_key/conf 字节（selection.queue WORKER_LOCAL_KEYS 含 workers）。
     # budget_cap：t6 由 opts 传入（不同 cap = 不同 conf 身份）；t3 无此参数自动忽略。
     workers = None
-    for dataset, extra in search_units(arm):
+    units = search_units(arm)
+    if getattr(opts, "datasets", None):
+        allowed = set(datasets_for(arm, opts.datasets))
+        unavailable = allowed - {dataset for dataset, _ in units}
+        if unavailable:
+            raise SystemExit(f"[exp_queue] 数据集不在本轮 OS 搜索网格中: {sorted(unavailable)}")
+        units = [(dataset, extra) for dataset, extra in units if dataset in allowed]
+    for dataset, extra in units:
         args, _key, _name = search_job(arm, dataset, extra, workers, opts.budget_cap)
         result = SQ.enqueue(args, [dataset], [arm.extras["landmark"]], root=root)
         created += len(result["created"])
@@ -1017,7 +1114,7 @@ def main(argv=None) -> int:
     parser.add_argument("--budget_cap", type=int, default=None,
                         help="Test_6 搜索预算上限（enqueue 用；默认 500;结果落 cap_{cap} 目录,report 自动发现）")
     parser.add_argument("--interval", type=int, default=None, help="run 监督轮询秒数（默认 30）")
-    parser.add_argument("--variant", default=None, help="Test_3 两臂变体（b / ksig / best）")
+    parser.add_argument("--variant", default=None, help="Test_3 两臂变体（b / ksig / best / full）")
     parser.add_argument("--only", action="append", default=[], help="conf 过滤子串，可重复（Test_5 enqueue 用）")
     parser.add_argument("--sub", action="append", default=[],
                         help="scheduler 纳入的 Test_5 子检查，可重复")
@@ -1152,10 +1249,21 @@ def _run_cindex_conf(path: Path) -> None:
 
 
 def _search_argv_from_conf(job: dict) -> list[str]:
+    """按 conf 自描述重建 argv:有 algo = run_selection;无 = run_nested(嵌套 CV)。"""
     args = job.get("args") or {}
-    argv = [str(SCRIPTS / "run_selection.py")]
-    for key in ("dataset", "landmark_time", "algo", "stop_mode", "seed", "out",
-                "inner_analyzer", "budget_cap", "anchor_p", "workers", "max_epochs"):
+    if args.get("algo"):
+        argv = [str(SCRIPTS / "run_selection.py")]
+        keys = ("dataset", "endpoint", "landmark_time", "algo", "stop_mode", "seed", "out",
+                "inner_analyzer", "budget_cap", "anchor_p", "workers", "max_epochs",
+                "label_file", "splits", "results_dir", "field_bank_dir",
+                "univariate_csv", "univariate_config", "conch_python",
+                "semantic_embeddings", "conch_ckpt", "semantic_batch_size")
+    else:
+        argv = [str(SCRIPTS / "run_nested.py")]
+        keys = ("dataset", "endpoint", "landmark_time", "seed", "out", "inner_analyzer",
+                "budget_cap", "max_epochs", "outer_folds", "label_file", "splits",
+                "field_bank_dir", "conch_python")
+    for key in keys:
         if key in args and args[key] is not None:
             argv.extend([f"--{key}", str(args[key])])
     return argv
@@ -1206,13 +1314,17 @@ def _skip_if_done(path: Path) -> bool:
     if kind == "search":
         args = job.get("args") or {}
         out = args.get("out")
-        if out:
+        if not out:
+            return False
+        if not args.get("algo"):
+            result = Path(out) / "nested_result.json"
+        else:
             result = Path(out) / args.get("inner_analyzer", "mlp_clinic_flatten") \
                 / f"seed_{args.get('seed', 0)}" / "result.json"
-            if result.exists():
-                mark_done(path)
-                print(f"[run] skip {path.name}（结果已存在 {result}）", flush=True)
-                return True
+        if result.exists():
+            mark_done(path)
+            print(f"[run] skip {path.name}（结果已存在 {result}）", flush=True)
+            return True
     return False
 
 
@@ -1251,30 +1363,31 @@ def _run_conf(path: Path, field_workers: int) -> None:
 
 def _recover_stale_running(root: Path) -> int:
     """running/ 里 claimed_pid 已死的 conf 放回 queue/(自愈:死进程补位)。"""
-    from queue_core import load_job as _load, release as _release
+    from queue_core import load_job as _load, queue_lock, release as _release
 
     moved = 0
-    for path in sorted((root / "running").glob("*.conf")):
-        try:
-            job = _load(path)
-            pid = int(job.get("claimed_pid") or 0)
-        except Exception:  # noqa: BLE001
-            # bash 风格 conf:从注释行解析 claimed_pid(见 queue_core._stamp_claimed);
-            # 无盖章注释 = 旧代码时代的死进程遗留,直接回收。
-            pid = 0
-            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-                if line.startswith("# claimed_pid="):
-                    try:
-                        pid = int(line.split("=", 1)[1].strip())
-                    except ValueError:
-                        pid = 0
-        if not pid or not pid_alive(pid):
+    with queue_lock(root):
+        for path in sorted((root / "running").glob("*.conf")):
             try:
-                _release(path)
-            except FileNotFoundError:
-                continue  # 另一条 run 已认领/移动该 conf(多卡并发共用桶)
-            moved += 1
-            print(f"[run] recover {path.name} (pid {pid} 已死)", flush=True)
+                job = _load(path)
+                pid = int(job.get("claimed_pid") or 0)
+            except Exception:  # noqa: BLE001
+                # bash 风格 conf:从注释行解析 claimed_pid(见 queue_core._stamp_claimed);
+                # 无盖章注释 = 旧代码时代的死进程遗留,直接回收。
+                pid = 0
+                for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith("# claimed_pid="):
+                        try:
+                            pid = int(line.split("=", 1)[1].strip())
+                        except ValueError:
+                            pid = 0
+            if not pid or not pid_alive(pid):
+                try:
+                    _release(path)
+                except FileNotFoundError:
+                    continue  # 另一条 run 已认领/移动该 conf(多卡并发共用桶)
+                moved += 1
+                print(f"[run] recover {path.name} (pid {pid} 已死)", flush=True)
     return moved
 
 

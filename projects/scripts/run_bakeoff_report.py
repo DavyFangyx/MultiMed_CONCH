@@ -5,7 +5,7 @@
     --results-root results/Test_6_search/prompt \
     --extra-roots results/greedy_lm0/search
   # 预算上限从结果目录名 cap_{cap} 自动识别,无需传参;
-  # 根下有多个 cap 目录时一次跑完,产物落 results_display/Test_6_search/cap_{cap}/
+  # 根下有多个 cap 目录时一次跑完,产物落 results_display/Exp02_field_selection/support_search_algorithms/cap_{cap}/
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ def main(argv=None):
                         help="试点结果根目录(**/seed_*/result.json)")
     parser.add_argument("--extra-roots", default="",
                         help="逗号分隔的附加根目录(如贪心既有结果 results/Test_3_greedy_vs_works/search)")
-    parser.add_argument("--display-root", default="results_display/Test_6_search")
+    parser.add_argument("--display-root", default="results_display/Exp02_field_selection/support_search_algorithms")
     parser.add_argument("--budget_cap", type=int, default=None,
                         help="anytime 截断上限;默认从结果路径 cap_{cap} 自动推断(旧布局回落 500)")
     parser.add_argument("--competitors", default=",".join(COMPETING_ALGOS),

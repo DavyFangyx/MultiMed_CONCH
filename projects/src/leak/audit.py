@@ -38,9 +38,9 @@
 
 产物
 ----
-- ``results/Test_2a_leak_audit/{dataset}/{scheme}.json``：60 个方案级逐字段明细（14 主集 × 10 方案按绑定）；
-- ``results/Test_2a_leak_audit/leak_audit_summary.csv``：(dataset, scheme) 级聚合 + n_event/event_rate；
-- ``results/Test_2a_leak_audit/{dataset}/G1_{md5(field_idx)}.json``：Test_1a 消费的逐字段审计
+- ``results/leak_audit/{dataset}/{scheme}.json``：60 个方案级逐字段明细（14 主集 × 10 方案按绑定）；
+- ``results/leak_audit/leak_audit_summary.csv``：(dataset, scheme) 级聚合 + n_event/event_rate；
+- ``results/leak_audit/{dataset}/G1_{md5(field_idx)}.json``：Test_1a 消费的逐字段审计
   （14 主集 × 各自 landmark_0 kept 字段；scheme 名 = ``greedy.embeddings.subset_scheme_name``）。
   产物不含时间戳（保证同命令重跑逐字节一致）。
 """
@@ -111,7 +111,7 @@ BINDING_ALL = "all"    # 仅用于 ad-hoc 方案：全部 TCGA × 全部方案�
 BINDING_KINDS = ("hgcn_cancer", "pan_cancer", "pan_cancer_default", "all")
 
 DEFAULT_TEMPLATES_ROOT = PROJECT_ROOT / "templates" / "manual_schemes"
-DEFAULT_OUTPUT_ROOT = test_results_dir("Test_2a_leak_audit")
+DEFAULT_OUTPUT_ROOT = test_results_dir("leak_audit")
 DEFAULT_EVENT_SUMMARY = PROJECT_ROOT / "rawdata_stats" / "_shared" / "event_summary.csv"
 SUMMARY_FILENAME = "leak_audit_summary.csv"
 

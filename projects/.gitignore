@@ -31,6 +31,15 @@ Clinic_Analyzer/configs/Test_*/**
 # Backup archives (audit-only rollback material, never committed)
 z_notes/backup/
 
+# Large generated cohort results and verification outputs
+results_cdr_pfi/**
+_verify_dtb_zscore/results/**
+
+# Host-specific mount notes; temporary notes/papers (keep hand-written notes)
+A100_mounts.txt
+z_notes/temp/**
+z_notes/**/*.pdf
+
 # Keep hand-written templates and dataset registry
 !datasets.json
 !templates/
@@ -41,11 +50,14 @@ z_notes/backup/
 !results_display/README.md
 !results_display/scripts/
 !results_display/scripts/**
-!results_display/Test_*/
-!results_display/Test_*/scripts/
-!results_display/Test_*/scripts/**
-results_display/scripts/__pycache__/
-results_display/Test_*/scripts/__pycache__/
+!results_display/Exp*/
+!results_display/Exp*/**/
+!results_display/Exp*/**/README.md
+!results_display/archive/
+!results_display/archive/**/
+!results_display/archive/**/README.md
+!results_display/Exp04_time/time01_leak_audit/scripts/audit_leak.py
+results_display/**/__pycache__/
 !rawdata_stats/README.md
 !rawdata_stats/TIME_CRITERIA.md
 # Generated Field Bank tables, filled per dataset

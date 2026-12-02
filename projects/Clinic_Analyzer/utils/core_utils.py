@@ -7,8 +7,11 @@ from utils.file_utils import _save_pkl
 from custom_optims.radam import RAdam
 from models.model_single_clinic import CoxClinic, MLPClinic, SNNClinic
 from models.model_SurvPGC_foundation import SurvPGC_F
+from models.model_SurvPG_foundation import SurvPG_F
 from models.model_SurvGC_foundation import SurvGC_F
 from models.model_SurvPC_foundation import SurvPC_F
+from models.model_SurvP_foundation import SurvP_F
+from models.model_SurvG_foundation import SurvG_F
 from sksurv.metrics import concordance_index_censored, concordance_index_ipcw, brier_score
 from sksurv.util import Surv
 from utils.survival_metrics import (
@@ -44,7 +47,7 @@ CLINIC_MODALITIES = {
     "snn_clinic_mean", "snn_clinic_flatten",
     "clinic_cox",
 }
-ANALYZER_MODALITIES = CLINIC_MODALITIES | {"survgc_f", "survpc_f", "survpgc_f", "hgcn"}
+ANALYZER_MODALITIES = CLINIC_MODALITIES | {"survgc_f", "survpc_f", "survpgc_f", "survpg_f", "survp_f", "survg_f", "hgcn"}
 
 
 def _wandb_enabled(args):
@@ -226,6 +229,11 @@ def _init_model(args, current_fold=None):
             clinic_num_tokens=clinic_num_tokens,
             wsi_embedding_dim=args.encoding_dim,
         )
+    elif args.modality == 'survpg_f':
+        model = SurvPG_F(
+            num_classes=args.n_classes,
+            wsi_embedding_dim=args.encoding_dim,
+        )
     elif args.modality == 'survpc_f':
         model = SurvPC_F(
             num_classes=args.n_classes,
@@ -238,6 +246,15 @@ def _init_model(args, current_fold=None):
             num_classes=args.n_classes,
             clinic_embedding_dim=clinic_feat_dim,
             clinic_num_tokens=clinic_num_tokens,
+        )
+    elif args.modality == 'survp_f':
+        model = SurvP_F(
+            num_classes=args.n_classes,
+            wsi_embedding_dim=args.encoding_dim,
+        )
+    elif args.modality == 'survg_f':
+        model = SurvG_F(
+            num_classes=args.n_classes,
         )
     elif args.modality == 'mlp_clinic_flatten':
         model = MLPClinic(
@@ -403,6 +420,15 @@ def _unpack_data(modality, device, data):
         else:
             mask = data[7].to(device)
         y_disc, event_time, censor, clinical_data_list = data[3], data[4], data[5], data[6]
+    elif modality == "survpg_f":
+        data_WSI = data[0].to(device)
+        data_clinic = None
+        data_omics = data[1].to(device)
+        if data[6][0, 0] == 1:
+            mask = None
+        else:
+            mask = data[6].to(device)
+        y_disc, event_time, censor, clinical_data_list = data[2], data[3], data[4], data[5]
     elif modality == "survpc_f":
         data_WSI = data[0].to(device)
         data_clinic = data[1].to(device)
@@ -418,6 +444,21 @@ def _unpack_data(modality, device, data):
         data_omics = data[2].to(device)
         mask = None
         y_disc, event_time, censor, clinical_data_list = data[3], data[4], data[5], data[6]
+    elif modality == "survp_f":
+        data_WSI = data[0].to(device)
+        data_clinic = None
+        data_omics = None
+        if data[1][0, 0] == 1:
+            mask = None
+        else:
+            mask = data[1].to(device)
+        y_disc, event_time, censor, clinical_data_list = data[2], data[3], data[4], data[5]
+    elif modality == "survg_f":
+        data_WSI = None
+        data_clinic = None
+        data_omics = data[0].to(device)
+        mask = None
+        y_disc, event_time, censor, clinical_data_list = data[1], data[2], data[3], data[4]
     else:
         raise ValueError('Unsupported modality:', modality)
 
@@ -450,10 +491,26 @@ def _process_data_and_forward(args, model, modality, device, data):
             x_clinic=data_clinic.to(device),
             return_attn=False,
         )
+    elif modality == "survpg_f":
+        out = model(
+            x_path=data_WSI.to(device),
+            x_omic=data_omics.to(device),
+            return_attn=False,
+        )
     elif modality == "survgc_f":
         out = model(
             x_path=data_WSI.to(device),
             x_clinic=data_clinic.to(device),
+            x_omic=data_omics.to(device),
+            return_attn=False,
+        )
+    elif modality == "survp_f":
+        out = model(
+            x_path=data_WSI.to(device),
+            return_attn=False,
+        )
+    elif modality == "survg_f":
+        out = model(
             x_omic=data_omics.to(device),
             return_attn=False,
         )
@@ -791,10 +848,26 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                     x_clinic=data_clinic.to(device),
                     return_attn=args.return_attn,
                 )
+            elif modality == "survpg_f":
+                h = model(
+                    x_path=data_WSI.to(device),
+                    x_omic=data_omics.to(device),
+                    return_attn=args.return_attn,
+                )
             elif modality == "survgc_f":
                 h = model(
                     x_path=data_WSI.to(device),
                     x_clinic=data_clinic.to(device),
+                    x_omic=data_omics.to(device),
+                    return_attn=args.return_attn,
+                )
+            elif modality == "survp_f":
+                h = model(
+                    x_path=data_WSI.to(device),
+                    return_attn=args.return_attn,
+                )
+            elif modality == "survg_f":
+                h = model(
                     x_omic=data_omics.to(device),
                     return_attn=args.return_attn,
                 )

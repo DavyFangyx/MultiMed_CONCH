@@ -166,7 +166,21 @@ def main(argv=None):
     )
     parser.add_argument("--datasets_config", default=DEFAULT_DATASETS_CONFIG)
     parser.add_argument("--out_root", default=str(TIME_STATS_ROOT), help="rawdata_stats 根目录")
+    parser.add_argument(
+        "--liu2018_audit",
+        action="store_true",
+        help="Liu2018 表3 OS/PFI 审计模式:从本地 Biotab 与原始 JSON 独立重算结局,"
+        "写出 patients/table3_comparison/discrepancies/run_config 四份产物到 --out_root",
+    )
     args = parser.parse_args(argv)
+
+    if args.liu2018_audit:
+        from liu2018_audit import DEFAULT_AUDIT_OUT, run_audit
+
+        if args.out_root == str(TIME_STATS_ROOT):
+            args.out_root = str(DEFAULT_AUDIT_OUT)
+        run_audit(args.datasets_config, args.dataset, args.out_root)
+        return
 
     root = Path(args.out_root)
     datasets = load_dataset_configs(args.datasets_config)

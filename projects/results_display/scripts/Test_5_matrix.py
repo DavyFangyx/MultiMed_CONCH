@@ -12,7 +12,7 @@
 数据源与链 Δ 构建:复用 Test_5_chains.py(与 E/M/Q 分轴脚本同一实现,不读它们的产物)。
 缺臂(pending)的格记 pending,不中断。
 
-输出:results_display/Test_5_invariance/
+输出:results_display/Exp03_context_dependence/
   Main_invariance_matrix.csv(头条表)/ Main_invariance_matrix.png(头条图)
   Main_topk_overlap.csv(头条表:全部子检查 × k 汇总)/ README.md
 
@@ -51,7 +51,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-OUT_DIR = ROOT / "results_display" / "Test_5_invariance"
+OUT_DIR = ROOT / "results_display" / 'Exp03_context_dependence'
 Q_CSV = OUT_DIR / "q_metrics.csv"
 
 E_SWAP = {"encoding": "onehot", "sub_time": "E_time", "sub_field": "E_field"}

@@ -1,10 +1,12 @@
 # 实验执行手册:全链路 runbook(审查 → 编码 → 实验 → 报表)
 
+> **2026-12-02 当前入口：** 本文下方 Test 编号、旧筛选命令及固定计数保留作历史执行说明。当前研究顺序和逐入口适配见[实现交接](../../experiments/Tests/实现交接_字段分类管线与实验执行.md)，字段准入以[规则2顶部](../protocol2_field_processing/field_filter.md)为准；不能直接用旧 R3/R4/R5 筛后池执行新正式实验。
+
 > **唯一执行文档**:命令 + 判据都在本文件;顶部"一页速览"即速查,env 速查 / 已知坑见文末。
 > **本文件是实验执行的权威手册**:阶段划分、命令、产物以这里为准。
 > **分步手动执行**:长序列运行、部分节点需人工核查审计,不提供一键串行脚本;按下方阶段顺序逐阶段执行。
-> 口径权威:`z_notes/experiment_list/experiment_list.md`(实验清单)、`z_notes/Test_series_spec.md`(规格)、
-> 配置口径架构(配置=因子元组、实验=配置组、Test 无依赖、skip 机制)= `z_notes/experiment_list/experiment_list.md`「配置口径」节,
+> 口径权威:`z_notes/experiments/实验总索引.md`(实验清单)、`z_notes/Test_series_spec.md`(规格)、
+> 配置口径与共享产物见 `z_notes/experiment_list/naming_convention.md` 及 `z_notes/experiment_list/arm_registry.md`，研究主从关系见实验总索引，
 > `z_notes/protocol1_landmark/time_axis.md`(时间轴协议);目录命名见 `z_notes/experiment_list/naming_convention.md`。
 > 所有命令都在 `projects/` 根目录执行。环境:训练 = conda env **SurvPGC**,编码 = conda env **conch**,
 > 投递/监控 = **base python 3.13**。队列纪律:**上一步完成再走下一步**(不要并行 stage,除非明确说可并行)。
@@ -12,6 +14,8 @@
 > (臂/别名/组:`python3 scripts/exp_queue.py list`;臂注册表与三 backend 见 `scripts/exp_queue.py` 头注释)。
 > 执行统一为 `bash scripts/exp_queue.sh run`(无臂:conf 自描述,按名序调度;
 > GPU 唯一旋钮 = 调用方 `CUDA_VISIBLE_DEVICES`,多卡分账 = 起多个 run 进程各绑一张卡)。
+
+> **历史标记（2026-11-30）**：本手册中旧版主集数量/名单（如“14 主集”）和旧根队列仅保留作历史执行记录；当前 OS 实验按新 endpoint 配置从 24 个 OS 癌种动态筛选有效事件 ≥100，8 个 PFI 癌种与 PCPG 不在本轮 OS 主集。当前默认队列为 `Clinic_Analyzer/configs/os/{queue,running,done,failed}`，旧根四桶不由默认入口消费。
 
 ---
 
@@ -23,7 +27,7 @@
 | 1 | 数据准备与原始文件审查(label 重建/split 重建/扫描/统计/筛选) | `rebuild_labels.py --all`(⓪a,可选) → `generate_5fold_splits.py --all --seed 1`(⓪b,可选) → `run_scan_fields.py` → `run_field_presence.py` → `run_field_stats.py --landmark_time 0` → `run_field_filter.py --landmark_time 0` → `run_event_stats.py` | `Clinic_Analyzer/data/splits/5foldcv/`、`rawdata_stats/{ds}/…`、`rawdata_stats/_shared/{landmark_0/,event_summary.csv}` |
 | 2 | 编码(Field Bank / 方案 / label 派生) | `scripts/run_field_bank.py` → `run_a_manual.py`;`bash scripts/exp_queue.sh bank --arm test_1a_off` | `outputs/{ds}/field_bank/…`、`outputs/{ds}/A_manual/…`、`outputs/_raw/{ds}/…` |
 | 3 | 实验(统一流水线) | 全部臂 `enqueue --arm <臂>`(幂等)→ 一条 `run` 跑干桶里所有 conf(无臂;失败重试/死进程补位/名序调度;一行一卡,`WORKERS` = 本卡同时跑的 conf 数)。实验与臂对照表见阶段 3 | 阶段 3"产物落点"表 |
-| 4 | 报表(展示层,不训练) | `python results_display/scripts/{Test_1a_field_level,Test_1b_dataset_cindex,Test_2b_delta_report,Test_4_four_tiers}.py` | `results_display/` 4 个目录 |
+| 4 | 报表(展示层,不训练) | `python results_display/scripts/{Test_1a_field_level,Test_1b_dataset_cindex,Test_2b_delta_report,Test_4_four_tiers}.py` | `results_display/` 对应Exp目录与历史汇总归档 |
 
 **依赖关系(2026-10-14 起:Test 之间无先后依赖)**:
 
@@ -60,15 +64,15 @@
 |---|---|---|---|
 | 阶段 1 审查 | —(`rawdata_stats/{ds}/`) | — | — |
 | 阶段 2 编码 | —(`outputs/{ds}/`、`outputs/_raw/{ds}/`) | — | — |
-| Test_1a 单字段 | `results/single_lm0/univariate/`(t0)、`results/single_raw/`(off) | `Test_1a_field_level/` | 四桶(`Test_1a_t0`/`Test_1a_off` conf 名) |
-| Test_1b 各数据集分布 | (数据源 = `results/single_lm0/univariate/`) | `Test_1b_dataset_cindex/` | — |
-| Test_2a 泄露审计 | `results/leak_audit/` | `Test_2a_leak_audit/` | — |
-| Test_2b 去泄露对照 | `results/paper_raw/`(报告值)、`results/paper_lm0/`(去泄露值) | `Test_2b_delta/` | 四桶(`Test_2b_arms` conf 名) |
-| Test_3 搜索 + 两臂 | `results/greedy_lm0/`(search/、cache.sqlite、compare/、two_arm.csv) | `Test_3_greedy_vs_works/` | 四桶(`Test_3_search`/`Test_3_arms` conf 名) |
-| Test_4 四档收口 | (汇总,无独立训练) | `Test_4_four_tiers/` | — |
-| Test_5 不变性 | `results/Test_5_invariance/{E_time,E_field,M_time,M_field}/` | `Test_5_invariance/`(q_metrics.csv) | `Test_5_E_time`、`Test_5_E_field`、`Test_5_M_time`、`Test_5_M_field` |
-| Test_6 算法选型 | `results/Test_6_search/` | `Test_6_search/`(decision.json) | `Test_6_search` |
-| 阶段 4 报表 | — | `Test_1a_field_level/`、`Test_1b_dataset_cindex/`、`Test_2b_delta/`、`Test_4_four_tiers/` | — |
+| Test_1a 单字段 | `results/single_lm0/univariate/`(t0)、`results/single_raw/`(off) | `Exp04_time/time02_single_field/` | 四桶(`Test_1a_t0`/`Test_1a_off` conf 名) |
+| Test_1b 各数据集分布 | (数据源 = `results/single_lm0/univariate/`) | `Exp01_field_effects/` | — |
+| Test_2a 泄露审计 | `results/leak_audit/` | `Exp04_time/time01_leak_audit/` | — |
+| Test_2b 去泄露对照 | `results/paper_raw/`(报告值)、`results/paper_lm0/`(去泄露值) | `Exp04_time/time03_field_combination/` | 四桶(`Test_2b_arms` conf 名) |
+| Test_3 搜索 + 两臂 | `results/greedy_lm0/`(search/、cache.sqlite、compare/、two_arm.csv) | `Exp02_field_selection/` | 四桶(`Test_3_search`/`Test_3_arms` conf 名) |
+| Test_4 四档收口 | (汇总,无独立训练) | `archive/old_Test_4_four_tiers/` | — |
+| Test_5 不变性 | `results/Test_5_invariance/{E_time,E_field,M_time,M_field}/` | `Exp03_context_dependence/`(q_metrics.csv) | `Test_5_E_time`、`Test_5_E_field`、`Test_5_M_time`、`Test_5_M_field` |
+| Test_6 算法选型 | `results/Test_6_search/` | `Exp02_field_selection/support_search_algorithms/`(decision.json) | `Test_6_search` |
+| 阶段 4 报表 | — | `Exp04_time/time02_single_field/`、`Exp01_field_effects/`、`Exp04_time/time03_field_combination/`、`archive/old_Test_4_four_tiers/` | — |
 
 展示层文件前缀角色:`Main_` = 头条(回答命题)、`Appx_` = 附录、`Raw_` = 原始矩阵、`Meta_` = 元数据与审计。
 `results/`、`results_display/`、`outputs/`、`rawdata_stats/` 均 gitignore(只入库 `results_display/scripts/`)。
@@ -265,14 +269,14 @@ python scripts/Test_3_compare.py --all                              # 两臂 Δc
 
 | 实验 | `results/` | `results_display/` |
 |---|---|---|
-| Test_1a | `results/{single_lm0/univariate/,single_raw/}` | `Test_1a_field_level/` |
-| Test_1b | (数据源 = Test_1a t0 臂) | `Test_1b_dataset_cindex/` |
-| Test_2a | `results/leak_audit/` | `Test_2a_leak_audit/` |
-| Test_2b | `results/{paper_raw,paper_lm0}/` | `Test_2b_delta/` |
-| Test_3 | `results/greedy_lm0/`(search/、cache.sqlite、two_arm.csv) | `Test_3_greedy_vs_works/` |
-| Test_4 | (汇总,无独立训练) | `Test_4_four_tiers/` |
-| Test_5 | `results/Test_5_invariance/{子检查}/` | `Test_5_invariance/` |
-| Test_6 | `results/Test_6_search/` | `Test_6_search/`(decision.json) |
+| Test_1a | `results/{single_lm0/univariate/,single_raw/}` | `Exp04_time/time02_single_field/` |
+| Test_1b | (数据源 = Test_1a t0 臂) | `Exp01_field_effects/` |
+| Test_2a | `results/leak_audit/` | `Exp04_time/time01_leak_audit/` |
+| Test_2b | `results/{paper_raw,paper_lm0}/` | `Exp04_time/time03_field_combination/` |
+| Test_3 | `results/greedy_lm0/`(search/、cache.sqlite、two_arm.csv) | `Exp02_field_selection/` |
+| Test_4 | (汇总,无独立训练) | `archive/old_Test_4_four_tiers/` |
+| Test_5 | `results/Test_5_invariance/{子检查}/` | `Exp03_context_dependence/` |
+| Test_6 | `results/Test_6_search/` | `Exp02_field_selection/support_search_algorithms/`(decision.json) |
 
 > **workers 语义**(2026-10-13):`WORKERS=N` = **这张卡上同时跑的 work(conf)数**(各卡独立:
 > 卡 6 `WORKERS=8` = 6 上 8 个 conf;每 conf 内固定 4 字段并发,即每卡 4×N 个训练进程)。
@@ -293,15 +297,15 @@ python3 results_display/scripts/Test_5_summarize.py --sub all      # 表 → res
 nice -n 10 /data/fangyuxuan/miniconda3/envs/SurvPGC/bin/python \
     results_display/scripts/Test_5_q_recompute.py \
     --results-root results/Test_5_invariance --merge --quiet
-python3 results_display/scripts/Test_5_E_encoding.py               # E 轴:编码不变性 → Test_5_invariance/E/
-python3 results_display/scripts/Test_5_M_models.py                 # M 轴:模型不变性 → Test_5_invariance/M/
-python3 results_display/scripts/Test_5_Q_metrics.py                # Q 轴:指标不变性 → Test_5_invariance/Q/
+python3 results_display/scripts/Test_5_E_encoding.py               # E 轴:编码不变性 → Exp03_context_dependence/E/
+python3 results_display/scripts/Test_5_M_models.py                 # M 轴:模型不变性 → Exp03_context_dependence/M/
+python3 results_display/scripts/Test_5_Q_metrics.py                # Q 轴:指标不变性 → Exp03_context_dependence/Q/
 # Test_6 搜索 bakeoff 汇总(cap 从结果目录名自动识别,根下有多个 cap 目录时一次跑完)
 conda run -n conch python3 scripts/exp_queue.py report --arm test_6_search
 ```
 
-- **产物**:`results_display/Test_1a_field_level/`、`Test_1b_dataset_cindex/`、`Test_2b_delta/`、`Test_4_four_tiers/`、`Test_5_invariance/`(E/ M/ Q/ 三轴子目录 + q_metrics.csv)、`Test_6_search/`(cap 分目录,decision.json)
-  (文件前缀角色 `Main_`/`Appx_`/`Raw_`/`Meta_`;每目录 README.md 有逐文件含义)。
+- **产物**:`results_display/Exp04_time/time02_single_field/`、`Exp01_field_effects/`、`Exp04_time/time03_field_combination/`、`archive/old_Test_4_four_tiers/`、`Exp03_context_dependence/`(E/ M/ Q/ 三轴子目录 + q_metrics.csv)、`Exp02_field_selection/support_search_algorithms/`(cap 分目录,decision.json)
+  (文件前缀角色 `Main_`/`Appx_`/`Raw_`/`Meta_`;逐文件说明见当前实验主报告与 z_notes/experiments/实验总索引.md；README.md仅保留命令与一句说明)。
 - 依赖:各脚本只读 `results/` 与 `rawdata_stats/`,上游阶段未落盘时会报缺件——先补上游再跑本阶段。
 
 ---

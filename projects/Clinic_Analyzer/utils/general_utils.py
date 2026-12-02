@@ -356,6 +356,19 @@ def _collate_survpgc_f(batch):
     return [img, omic, clinic, label, event_time, c, clinical_data_list, mask]
 
 
+def _collate_survpg_f(batch):
+    img = torch.stack([item[0] for item in batch])
+    omic = torch.stack([item[1] for item in batch])
+    label = torch.LongTensor([item[2].long() for item in batch])
+    event_time = torch.FloatTensor([item[3] for item in batch])
+    c = torch.FloatTensor([item[4] for item in batch])
+    clinical_data_list = []
+    for item in batch:
+        clinical_data_list.append(item[5])
+    mask = torch.stack([item[6] for item in batch], dim=0)
+    return [img, omic, label, event_time, c, clinical_data_list, mask]
+
+
 def _collate_survpc_f(batch):
     img = torch.stack([item[0] for item in batch])
     clinic = torch.stack([item[1] for item in batch])
@@ -381,6 +394,29 @@ def _collate_survgc_f(batch):
         clinical_data_list.append(item[6])
 
     return [img, clinic, omic, label, event_time, c, clinical_data_list]
+
+def _collate_survp_f(batch):
+    img = torch.stack([item[0] for item in batch])
+    mask = torch.stack([item[1] for item in batch], dim=0)
+    label = torch.LongTensor([item[2].long() for item in batch])
+    event_time = torch.FloatTensor([item[3] for item in batch])
+    c = torch.FloatTensor([item[4] for item in batch])
+    clinical_data_list = []
+    for item in batch:
+        clinical_data_list.append(item[5])
+    return [img, mask, label, event_time, c, clinical_data_list]
+
+
+def _collate_survg_f(batch):
+    omic = torch.stack([item[0] for item in batch])
+    label = torch.LongTensor([item[1].long() for item in batch])
+    event_time = torch.FloatTensor([item[2] for item in batch])
+    c = torch.FloatTensor([item[3] for item in batch])
+    clinical_data_list = []
+    for item in batch:
+        clinical_data_list.append(item[4])
+    return [omic, label, event_time, c, clinical_data_list]
+
 
 def _collate_clinic_f(batch):
 
@@ -460,8 +496,14 @@ def _get_split_loader(args, split_dataset, training = False, testing = False, we
         collate_fn = _collate_survpgc_f
     elif args.modality == "survpc_f":
         collate_fn = _collate_survpc_f
+    elif args.modality == "survpg_f":
+        collate_fn = _collate_survpg_f
     elif args.modality == "survgc_f":
         collate_fn = _collate_survgc_f
+    elif args.modality == "survp_f":
+        collate_fn = _collate_survp_f
+    elif args.modality == "survg_f":
+        collate_fn = _collate_survg_f
     else:
         raise NotImplementedError(f'Unsupported modality: {args.modality}')
 

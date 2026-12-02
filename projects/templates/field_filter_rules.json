@@ -1,6 +1,16 @@
 {
-  "说明": "R0/R1 名单型筛选 + R4 方案字段豁免 + R5 别名映射。R0 只删真正结局字段，不因 landmark 开关整层删除 timed 层：diagnoses / follow_ups 的取值裁剪只发生在 Field Bank 提取期的 patient-level landmark mask（默认链），no_mask 口径下全字段不裁剪、与 landmark_0 同字段集（2026-10-08 口径对齐，原 path_contains 整层删除条款已移除）。R3/R4 阈值由 run_field_filter.py 的 --R3_coverage / --R4_n_unique / --R4_mode_share 传入。R1 对齐 GDC administrative 且尚未被 R0 命中的字段；R4_exempt 是论文方案字段组合的豁免清单（2026-10-08）；R5_alias 只处理年龄、性别两组同义字段的别名映射（2026-10-08 由 R5_derivable 修订而来）。",
+  "说明": "R0/R1 名单型筛选 + R4 方案字段豁免 + R5 别名映射。R0 只删真正结局字段及死亡信息代理字段（2026-11-23 起 cause_of_death_source 同 cause_of_death 硬排除），不因 landmark 开关整层删除 timed 层：diagnoses / follow_ups 的取值裁剪只发生在 Field Bank 提取期的 patient-level landmark mask（默认链），no_mask 口径下全字段不裁剪、与 landmark_0 同字段集（2026-10-08 口径对齐，原 path_contains 整层删除条款已移除）。R3/R4 阈值由 run_field_filter.py 的 --R3_coverage / --R4_n_unique / --R4_mode_share 传入。R1 对齐 GDC administrative 且尚未被 R0 命中的字段；R4_exempt 是论文方案字段组合的豁免清单（2026-10-08）；R5_alias 只处理年龄、性别两组同义字段的别名映射（2026-10-08 由 R5_derivable 修订而来）。",
   "_changelog": [
+    {
+      "date": "2026-11-23",
+      "changes": [
+        "R0_label_leak.leaves 增补 cause_of_death_source：与 cause_of_death 同为死亡信息代理字段，硬排除。"
+      ],
+      "reasons": [
+        "用户拍板口径（2026-11-23）：TCGA-PAAD 的 Test_1a top-1 为 demographic.cause_of_death_source（c-index 0.673）——该字段只在已死亡病例上有值，本质是死亡信息的代理字段。原名单只有 cause_of_death，leaves 精确叶子匹配漏掉 _source 变体；35 数据集中仅 PAAD 因 coverage 0.342 过 R3 阈值曾被准入，其余数据集该字段已由 R3 排除或不存在。",
+        "影响面：仅 TCGA-PAAD 准入字段集少 1 个字段；下游字段筛选 / field bank / Test_1a 重跑另行安排。"
+      ]
+    },
     {
       "date": "2026-10-08",
       "changes": [
@@ -37,6 +47,7 @@
       "progression_or_recurrence",
       "treatment_outcome",
       "cause_of_death",
+      "cause_of_death_source",
       "disease_response",
       "initial_disease_status",
       "imaging_result",
