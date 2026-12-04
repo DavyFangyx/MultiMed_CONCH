@@ -89,6 +89,16 @@ class MMAttention(nn.Module):
         attn_pathways = einsum(einops_eq, q_pathways, k_pathways)
         cross_attn_pathways = einsum(einops_eq, q_pathways, k_histology)
 
+        if mask is not None:
+            # Masked keys must be excluded from softmax, not merely zeroed in
+            # Q/K/V: zeroed keys otherwise still receive 1/n probability.
+            key_pathways = mask[:, :, :self.num_pathways].unsqueeze(2)  # b 1 1 m
+            key_histology = mask[:, :, self.num_pathways:].unsqueeze(2)  # b 1 1 n-m
+            neg = torch.finfo(attn_pathways.dtype).min
+            cross_attn_histology = cross_attn_histology.masked_fill(~key_pathways, neg)
+            attn_pathways = attn_pathways.masked_fill(~key_pathways, neg)
+            cross_attn_pathways = cross_attn_pathways.masked_fill(~key_histology, neg)
+
         # softmax
         pre_softmax_cross_attn_histology = cross_attn_histology
         cross_attn_histology = cross_attn_histology.softmax(dim=-1)
@@ -98,11 +108,21 @@ class MMAttention(nn.Module):
         out_pathways =  attn_pathways_histology @ v
         out_histology = cross_attn_histology @ v[:, :, :self.num_pathways]
 
+        if mask is not None:
+            # Masked queries have no valid output token.
+            out_pathways = out_pathways * mask[:, :, :self.num_pathways].unsqueeze(-1)
+            out_histology = out_histology * mask[:, :, self.num_pathways:].unsqueeze(-1)
+
         out = torch.cat((out_pathways, out_histology), dim=2)
 
         # add depth-wise conv residual of values
         if self.residual:
             out += self.res_conv(v)
+
+        if mask is not None:
+            # The depth-wise residual can spread neighbours into masked query
+            # rows; re-apply the query mask after the residual.
+            out = out * mask.unsqueeze(-1)
 
         # merge and combine heads
         out = rearrange(out, 'b h n d -> b n (h d)', h = h)

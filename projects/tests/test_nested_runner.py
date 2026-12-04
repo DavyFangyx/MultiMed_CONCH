@@ -28,7 +28,7 @@ class FakeClinicEvaluator:
                  conch_python=None, analyzer_python=None, analyzer_dir=None,
                  extra_args=None, overwrite_embeddings=False, split_dir=None,
                  landmark_tag=None, experiment=None, exp_group=None, label_file=None,
-                 results_dir_base=None):
+                 results_dir_base=None, **kwargs):
         self.dataset = dataset
         self.fields = list(fields)
         self.split_dir = Path(split_dir)
@@ -132,6 +132,31 @@ def test_nested_queue_keeps_pfi_endpoint_and_labels():
     assert parsed.out == args["out"]
 
 
+def test_outer_fold_uses_bank_fields_for_indices_not_candidate_list(nested_env, tmp_path, monkeypatch):
+    class StrongFake(FakeClinicEvaluator):
+        def evaluate(self, subset_idx):
+            idx = [int(i) for i in subset_idx]
+            k = len(sorted(self.split_dir.glob("splits_*.csv")))
+            score = 0.6 if idx else 0.5
+            return {"c_index_mean": score, "per_fold": [score] * k}
+
+    monkeypatch.setattr(run_nested, "ClinicSubsetEvaluator", StrongFake)
+    monkeypatch.chdir(tmp_path)
+    bank_fields = ["a", "b", "c", "age", "x"]
+    record = run_nested.run_outer_fold(
+        dataset="TCGA-X", tag="landmark_0", modality="mlp_clinic_flatten",
+        fields=["age"], field_indices=(3,), bank_dir=tmp_path,
+        split_dir=tmp_path, nested_root=Path("nested_rel"),
+        label_hash="lh", index_hash="ih", outer_fold=0, budget=10,
+        max_epochs=12, seed=0, conch_python=None, label_file=None,
+        bank_fields=bank_fields,
+    )
+    assert record["chosen_subset"] == ["age"]
+    # The evaluator must receive the full bank field list and bank-index
+    # positions, not the reduced candidate list.
+    assert FakeClinicEvaluator.instances[0].fields == bank_fields
+
+
 def test_pfi_nested_routes_default_labels_splits_and_results(nested_env, monkeypatch):
     import selection.nested_splits as splits
 
@@ -161,9 +186,10 @@ def test_pfi_nested_routes_default_labels_splits_and_results(nested_env, monkeyp
     assert run_nested.main([
         "--dataset", "TCGA-LGG", "--endpoint", "PFI",
         "--field_bank_dir", str(nested_env), "--outer_folds", "0",
+        "--legacy_kept",
     ]) == 0
     assert seen == {"label_endpoint": "PFI", "split_endpoint": "PFI"}
-    assert (pfi_root / "nested_lm0" / "cache.sqlite").is_file()
+    assert (pfi_root / "nested_lm0" / "search" / "TCGA-LGG" / "outer_0" / "search" / "cache.sqlite").is_file()
     output = pfi_root / "nested_lm0" / "search" / "TCGA-LGG"
     assert (output / "nested_result.json").is_file()
     assert json.loads((output / "run_config.json").read_text())["endpoint"] == "PFI"

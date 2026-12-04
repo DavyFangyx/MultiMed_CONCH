@@ -139,6 +139,12 @@ write_effective_config() {
         FIELD_FULL
         FIELD_JOINT
         BANK_FP
+        ONEHOT_SNAPSHOT
+        ONEHOT_FIELDS
+        FIXED_FINAL_EPOCH
+        TASK_ID
+        POOL_ID
+        STRATEGY_ID
         NUM_PATCHES
         LABEL_COL
         WSI_PROJECTION_DIM
@@ -364,6 +370,15 @@ if [ -n "${FIELD_JOINT}" ]; then
 fi
 if [ -n "${BANK_FP}" ]; then
     cmd+=(--bank_fp "$BANK_FP")
+fi
+if [ -n "${ONEHOT_SNAPSHOT:-}" ]; then
+    cmd+=(--onehot_snapshot "$ONEHOT_SNAPSHOT")
+fi
+if [ -n "${ONEHOT_FIELDS:-}" ]; then
+    cmd+=(--onehot_fields "$ONEHOT_FIELDS")
+fi
+if [ "${FIXED_FINAL_EPOCH:-0}" = "1" ]; then
+    cmd+=(--fixed_final_epoch)
 fi
 
 append_bool_flag TESTING --testing

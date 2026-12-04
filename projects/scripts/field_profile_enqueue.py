@@ -135,11 +135,13 @@ def main() -> int:
             "SEED=0",
             f"LABEL_FILE_PATH='{label_file}'",
             f"SPLIT_DIR_PATH='{split_dir}'",
-            f"BANK_FP='{fp}'",
         ]
 
-        def conf_text(run_name: str, clinic_pt: Path, field_full: bool, arm_json: Path | None) -> str:
-            lines = [f"RUN_NAME='{run_name}'"]
+        oh_fp = bank_fingerprint(oh_fields) if oh_ok else ""
+
+        def conf_text(run_name: str, clinic_pt: Path, field_full: bool,
+                      arm_json: Path | None, bank_fp_value: str) -> str:
+            lines = [f"RUN_NAME='{run_name}__id_{bank_fp_value}'", f"BANK_FP='{bank_fp_value}'"]
             if field_full:
                 lines.append("FIELD_FULL=1")
             if arm_json is not None:
@@ -150,8 +152,8 @@ def main() -> int:
         written = existing = 0
 
         # full
-        name = f"fp__{study}__full_{display}__landmark_0__mlp_clinic_flatten.conf"
-        body = conf_text(f"tcga_{study}__fp_full_{display}__landmark_0", prompt_pt, True, None)
+        name = f"fp__{study}__full_{display}__landmark_0__mlp_clinic_flatten__id_{fp}.conf"
+        body = conf_text(f"tcga_{study}__fp_full_{display}__landmark_0", prompt_pt, True, None, fp)
         if write_conf(name, body):
             written += 1
         else:
@@ -171,16 +173,16 @@ def main() -> int:
                 ("solo_f", solo_json, f"solo_f{i}", prompt_pt),
                 ("del_f", del_json, f"del_f{i}", prompt_pt),
             ):
-                name = f"fp__{study}__{arm}{i}_{display}__landmark_0__mlp_clinic_flatten.conf"
-                body = conf_text(f"tcga_{study}__fp_{run_arm}_{display}__landmark_0", clinic_pt, False, arm_json)
+                name = f"fp__{study}__{arm}{i}_{display}__landmark_0__mlp_clinic_flatten__id_{fp}.conf"
+                body = conf_text(f"tcga_{study}__fp_{run_arm}_{display}__landmark_0", clinic_pt, False, arm_json, fp)
                 if write_conf(name, body):
                     written += 1
                 else:
                     existing += 1
 
             if oh_ok:
-                name = f"fp__{study}__solo_oh_f{i}_{display}__landmark_0__mlp_clinic_flatten.conf"
-                body = conf_text(f"tcga_{study}__fp_solo_oh_f{i}_{display}__landmark_0", onehot_pt, False, solo_json)
+                name = f"fp__{study}__solo_oh_f{i}_{display}__landmark_0__mlp_clinic_flatten__id_{oh_fp}.conf"
+                body = conf_text(f"tcga_{study}__fp_solo_oh_f{i}_{display}__landmark_0", onehot_pt, False, solo_json, oh_fp)
                 if write_conf(name, body):
                     written += 1
                 else:

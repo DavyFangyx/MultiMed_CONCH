@@ -9,7 +9,7 @@
     5 个外层折的 c-index 均值 = 无偏估计。
 
 复用隔离:每外层折独立 results_dir_base(results/nested_lm0/{ds}/outer_{f}/),
-内层分析与外层测试分 search/test 两个子根;E2 SQLite 缓存 key 含 split hash。
+内层分析与外层测试分 search/test 两个子根;E2 SQLite 缓存按本次运行目录隔离，key 只用普通运行参数。
 GPU 由调用方 CUDA_VISIBLE_DEVICES 控制(经 exp_queue 统一 run 执行)。
 
 用法(projects/ 根目录):
@@ -19,7 +19,6 @@ GPU 由调用方 CUDA_VISIBLE_DEVICES 控制(经 exp_queue 统一 run 执行)。
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import sys
@@ -52,7 +51,6 @@ from selection.config import MODALITY, budget_cap_for  # noqa: E402
 from selection.nested_splits import (  # noqa: E402
     OUTER_FOLD_COUNT,
     build_nested_dirs,
-    split_hashes_for,
 )
 from selection.runner import run_one  # noqa: E402
 
@@ -70,19 +68,21 @@ def parse_outer_folds(raw: str | None) -> list[int]:
     return folds
 
 
-def nested_args_hash(max_epochs: int, results_dir_base: str) -> str:
-    return hashlib.sha256(json.dumps(
-        {"max_epochs": max_epochs, "results_dir": results_dir_base},
-        sort_keys=True,
-    ).encode()).hexdigest()
-
-
 def run_outer_fold(dataset: str, tag: str, modality: str, fields: list[str],
                    field_indices: tuple[int, ...], bank_dir: Path, split_dir: Path,
                    nested_root: Path, label_hash: str, index_hash: str,
                    outer_fold: int, budget: int, max_epochs: int, seed: int,
                    conch_python, label_file, cache_root: Path | None = None,
-                   encoding: str = "prompt") -> dict:
+                   encoding: str = "prompt", pool_identity: str = "",
+                   bank_fields: list[str] | None = None,
+                   extra_args: list[str] | None = None,
+                   strategy_spec=None,
+                   strategy_snapshot: Path | None = None,
+                   strategy_inventory: Path | None = None,
+                   strategy_pool: str = "formal",
+                   bank_fp: str = "",
+                   encoding_identity: str = "",
+                   patient_identity: str = "") -> dict:
     """内层搜索 + 外层测试,返回单外层折记录。"""
     from greedy.clinic_evaluator import DEFAULT_CONCH_PYTHON
 
@@ -95,54 +95,65 @@ def run_outer_fold(dataset: str, tag: str, modality: str, fields: list[str],
     dirs = build_nested_dirs(split_dir, nested_root / "splits")[outer_fold]
     search_base = str(fold_root / "search")
     test_base = str(fold_root / "test")
+    all_fields = list(bank_fields or fields)
+    extra_args = list(extra_args or [])
 
     # --- 内层搜索(训练患者上,4 折 CV) ---
     inner_evaluator = ClinicSubsetEvaluator(
-        dataset, list(fields), None,
+        dataset, all_fields, None,
         field_bank_dir=bank_dir,
         work_dir=fold_root / "search" / "clinic",
         modality=modality, seed=seed,
         max_epochs=max_epochs, split_dir=dirs["inner"],
         landmark_tag=tag, conch_python=conch_python or DEFAULT_CONCH_PYTHON,
         label_file=label_file, results_dir_base=search_base,
+        extra_args=extra_args,
+        strategy_spec=strategy_spec, strategy_snapshot=strategy_snapshot,
+        strategy_inventory=strategy_inventory, strategy_pool=strategy_pool,
     )
-    cache = SQLiteCache((cache_root if cache_root is not None else RESULTS_BASE) / "cache.sqlite")
+    cache = SQLiteCache(fold_root / "search" / "cache.sqlite")
+    protocol = ("clinic_cox_converged_lbfgs_l2_0.001"
+                if modality == "clinic_cox" else "mlp_snn_12")
     search_result = run_one(
         algo="A2_greedy", seed=seed, fields=fields, inner=inner_evaluator,
         output=fold_root / "search", budget=budget, cache=cache,
-        field_index_hash=index_hash, split_hashes=split_hashes_for(dirs["inner"]),
-        train_args_hash=nested_args_hash(max_epochs, search_base),
-        label_hash=label_hash,
+        fields_order=list(fields), protocol=protocol,
         dataset=dataset, landmark_tag=tag, encoding=encoding, modality=modality,
         field_indices=field_indices, stop_mode="gain_only",
         n_folds=INNER_N_FOLDS, run_id=f"{dataset}-outer{outer_fold}",
     )
     chosen = tuple(search_result.recommended_subset)
-    chosen_idx = [fields.index(name) for name in chosen]
+    chosen_idx = [all_fields.index(name) for name in chosen]
     (fold_root / "search" / "run_config.json").write_text(json.dumps({
         "dataset": dataset, "landmark_tag": tag, "modality": modality,
         "seed": seed, "outer_fold": outer_fold, "n_inner_folds": INNER_N_FOLDS,
         "split_dir": str(dirs["inner"].resolve()),
         "results_dir_base": search_base, "stop_mode": "gain_only",
         "budget": budget, "max_epochs": max_epochs,
+        "protocol": protocol,
         "inner_only": True,
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     # --- 外层测试(训练患者上训练一次,val_f 上打分;不参与任何选择) ---
     test_evaluator = ClinicSubsetEvaluator(
-        dataset, list(fields), None,
+        dataset, all_fields, None,
         field_bank_dir=bank_dir,
         work_dir=fold_root / "test" / "clinic",
         modality=modality, seed=seed,
         max_epochs=max_epochs, split_dir=dirs["test"],
         landmark_tag=tag, conch_python=conch_python or DEFAULT_CONCH_PYTHON,
         label_file=label_file, results_dir_base=test_base,
+        extra_args=extra_args,
+        strategy_spec=strategy_spec, strategy_snapshot=strategy_snapshot,
+        strategy_inventory=strategy_inventory, strategy_pool=strategy_pool,
     )
     raw = test_evaluator.evaluate(chosen_idx)
     per_fold = [float(x) for x in raw.get("per_fold", ())]
     test_c = raw.get("c_index_mean")
     record = {
         "outer_fold": outer_fold,
+        "candidate_fields": list(fields),
+        "pool_identity": pool_identity,
         "chosen_subset": list(chosen),
         "inner_stop_reason": search_result.stop_reason,
         "inner_recommended_k": getattr(search_result, "recommended_k", None),
@@ -202,6 +213,14 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--budget_cap", type=int, default=500,
                    help="内层搜索预算上限 min(p(p+1)/2, cap);与 Test_6 同口径")
     p.add_argument("--field_bank_dir", default=None)
+    p.add_argument("--inventory", type=Path, default=None,
+                   help="accepted inventory directory; required unless --legacy_kept")
+    p.add_argument("--pool", choices=("formal", "research"), default="formal")
+    p.add_argument("--strategy", type=Path, default=None)
+    p.add_argument("--snapshot", type=Path, default=None,
+                   help="accepted snapshot for training-side strategy statistics")
+    p.add_argument("--legacy_kept", action="store_true",
+                   help="explicit legacy mode: use the old bank field list")
     p.add_argument("--splits", default=None)
     p.add_argument("--label_file", default=None)
     p.add_argument("--max_epochs", type=int, default=12)
@@ -232,19 +251,64 @@ def main(argv=None) -> int:
     modality = modalities[0]
 
     bank_dir = Path(args.field_bank_dir) if args.field_bank_dir else dataset_field_bank_dir(args.dataset, "prompt", tag)
-    encoding = "onehot" if "onehot" in Path(bank_dir).parts else "prompt"
-    loaded = load_field_bank(bank_dir, encoding=encoding)
-    fields = list(loaded["fields"])
-    field_indices = tuple(range(len(fields)))
+    loaded = load_field_bank(bank_dir)
+    encoding = loaded.get("encoding", "prompt")
+    bank_index = loaded.get("index") or {}
+    full_fields = list(loaded["fields"])
+    from common.field_policy import StrategySpec
+    from discovery.candidate_pool import (
+        assert_bank_covers_pool,
+        compute_field_stats,
+        resolve_candidate_pool,
+        resolve_or_fail,
+    )
+    strategy_spec = None
+    if args.strategy is not None:
+        strategy_spec = StrategySpec.from_dict(json.loads(Path(args.strategy).read_text(encoding="utf-8")))
+    stat_rule_names = {"R3_coverage", "R4_degenerate"}
+    strategy_needs_stats = bool(strategy_spec) and any(
+        str(rule.get("rule") or rule.get("name") or "") in stat_rule_names
+        for rule in strategy_spec.rules
+    )
+    if strategy_spec is None:
+        pool = resolve_or_fail(args.dataset, args, bank_index=bank_index)
+        base_pool = pool
+    else:
+        if args.inventory is None:
+            raise ValueError("--strategy requires --inventory so statistics can be fitted per fold")
+        base_pool_name = "research" if strategy_spec.include_management else args.pool
+        base_pool = resolve_candidate_pool(
+            args.dataset, inventory_dir=args.inventory, pool=base_pool_name,
+        )
+        if not strategy_needs_stats:
+            # Non-statistical strategies (e.g. verified aliases) are fixed
+            # before the folds; statistical rules are fitted per fold inside
+            # ClinicSubsetEvaluator.
+            pool = resolve_candidate_pool(
+                args.dataset, inventory_dir=args.inventory, pool=args.pool,
+                strategy=strategy_spec,
+            )
+            base_pool = pool
+        else:
+            pool = base_pool
+    snapshot = None
+    if args.snapshot is not None:
+        from field_graph.data import load_snapshot
+
+        snapshot_path = Path(args.snapshot)
+        if not snapshot_path.is_absolute():
+            from common.paths import PROJECT_ROOT
+
+            snapshot_path = PROJECT_ROOT / snapshot_path
+        snapshot = load_snapshot(snapshot_path)
+    if strategy_needs_stats and snapshot is None:
+        raise ValueError("--strategy with statistical rules requires --snapshot for training-side stats")
+
     split_dir = Path(args.splits) if args.splits else default_analyzer_split_dir(args.dataset, endpoint=endpoint)
-    index_path = bank_dir / "field_index.json"
-    index_hash = hashlib.sha256(index_path.read_bytes()).hexdigest() if index_path.exists() else ""
     label_path = default_label_file_for(args.dataset, label_file=args.label_file, endpoint=endpoint)
     if label_path is None:
         raise FileNotFoundError(f"{args.dataset}: {endpoint} label file is missing")
-    label_hash = hashlib.sha256(label_path.read_bytes()).hexdigest()
     effective_label_file = args.label_file or (str(label_path) if endpoint == "PFI" else None)
-    budget = budget_cap_for(len(fields), args.budget_cap)
 
     # 必须 resolve:内层 split 目录与 results_dir_base 都从 out 派生,而 evaluate.py
     # 的 cwd 是 Clinic_Analyzer——相对路径会在孙进程里错位(2026-11-27 实锤:全评估 exit 1)。
@@ -256,31 +320,68 @@ def main(argv=None) -> int:
     # 划分预检(纯 pandas):任何训练开始前验证分区假设,失败即停不浪费 GPU。
     from selection.nested_splits import read_fold_sets
     fold_sets = read_fold_sets(split_dir)
+    all_patients = set().union(*(f['val'] for f in fold_sets))
     print(f"[nested] {args.dataset} partition OK: "
-          f"n_patients={len(set().union(*(f['val'] for f in fold_sets)))} "
+          f"n_patients={len(all_patients)} "
           f"val_sizes={[len(f['val']) for f in fold_sets]}", flush=True)
 
     records = []
+    fold_pools = []
+    last_budget = budget_cap_for(len(base_pool.fields) if base_pool is not None else len(full_fields), args.budget_cap)
     for f in outer_folds:
-        print(f"[nested] {args.dataset} outer fold {f}: inner search start", flush=True)
-        record = run_outer_fold(
-            args.dataset, tag, modality, fields, field_indices, bank_dir, split_dir,
-            nested_root, label_hash, index_hash, f, budget, args.max_epochs, seed,
-            args.conch_python, effective_label_file, cache_root=results_base,
-            encoding=encoding,
+        pool_f = base_pool
+        fields_f = list(pool_f.fields) if pool_f is not None else list(full_fields)
+        field_indices_f = tuple(full_fields.index(field) for field in fields_f)
+        if pool_f is not None:
+            assert_bank_covers_pool(bank_index, fields_f)
+        pool_identity_f = args.pool if pool_f is not None else "legacy"
+        management_args = (
+            ["--allow_management_fields"]
+            if (pool_f is not None and pool_f.research_diagnostic)
+            or (strategy_spec is not None and strategy_spec.include_management)
+            else []
         )
+        budget_f = budget_cap_for(len(fields_f), args.budget_cap)
+        last_budget = budget_f
+        fold_pools.append({
+            "outer_fold": f,
+            "pool_identity": pool_identity_f,
+            "fields": fields_f,
+            "declared_management": list(pool_f.declared_management) if pool_f else [],
+            "strategy_fitted": strategy_needs_stats,
+        })
+        print(f"[nested] {args.dataset} outer fold {f}: inner search start "
+              f"(candidates={len(fields_f)})", flush=True)
+        record = run_outer_fold(
+            args.dataset, tag, modality, fields_f, field_indices_f, bank_dir, split_dir,
+            nested_root, "", "", f, budget_f, args.max_epochs, seed,
+            args.conch_python, effective_label_file,
+            encoding=encoding, pool_identity=pool_identity_f, bank_fields=full_fields,
+            extra_args=management_args,
+            strategy_spec=strategy_spec if strategy_needs_stats else None,
+            strategy_snapshot=args.snapshot if strategy_needs_stats else None,
+            strategy_inventory=args.inventory if strategy_needs_stats else None,
+            strategy_pool=args.pool,
+        )
+        record["pool_identity"] = pool_identity_f
+        record["declared_management"] = list(pool_f.declared_management) if pool_f else []
         records.append(record)
         print(f"[nested] {args.dataset} outer fold {f}: "
               f"chosen={record['chosen_subset']} outer_c={record['outer_test_c_index']}",
               flush=True)
-    payload = aggregate(args.dataset, tag, modality, seed, budget, args.max_epochs,
+    payload = aggregate(args.dataset, tag, modality, seed, last_budget, args.max_epochs,
                         records, out)
     (out / "run_config.json").write_text(json.dumps({
         "dataset": args.dataset, "landmark_tag": tag, "modality": modality,
         "seed": seed, "split_dir": str(split_dir.resolve()),
-        "budget_cap": args.budget_cap, "effective_budget": budget,
+        "budget_cap": args.budget_cap, "effective_budget": last_budget,
         "max_epochs": args.max_epochs, "outer_folds": outer_folds,
         "nested": True, "endpoint": endpoint,
+        "pool_fields": list(base_pool.fields) if base_pool is not None else list(full_fields),
+        "inventory_dir": str(args.inventory) if args.inventory else "",
+        "pool": args.pool if base_pool is not None else "legacy",
+        "strategy": str(args.strategy) if args.strategy else "",
+        "fold_pools": fold_pools,
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(payload, ensure_ascii=False, indent=2, default=list))
     return 0

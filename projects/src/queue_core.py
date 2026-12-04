@@ -256,4 +256,6 @@ def release(path: Path) -> Path:
 
 
 def count(root: Path, bucket: str, pattern: str = "*") -> int:
+    if pattern in ("", "*"):
+        return len(list((Path(root) / bucket).glob("*.conf")))
     return len(list((Path(root) / bucket).glob(f"{pattern}*.conf")))

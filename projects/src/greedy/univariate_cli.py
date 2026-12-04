@@ -270,6 +270,12 @@ def make_parser() -> argparse.ArgumentParser:
         choices=list(VALID_ENCODINGS),
     )
     parser.add_argument("--field_bank_dir", default=None)
+    parser.add_argument("--inventory", type=Path, default=None,
+                        help="accepted inventory directory; required unless --legacy_kept")
+    parser.add_argument("--pool", choices=("formal", "research"), default="formal")
+    parser.add_argument("--strategy", type=Path, default=None)
+    parser.add_argument("--legacy_kept", action="store_true",
+                        help="explicit legacy mode: use the old bank field list")
     parser.add_argument(
         "--field_bank_root",
         default=None,
@@ -522,6 +528,13 @@ def univariate_out_dir(args, dataset: str, encoding: str, landmark_tag: str, exp
 
 def run_one(args, dataset: str) -> Path:
     encoding = validate_encoding(getattr(args, "encoding", "prompt"))
+    explicit_bank = getattr(args, "field_bank_dir", None)
+    if explicit_bank:
+        explicit_index = Path(explicit_bank) / "field_index.json"
+        if explicit_index.is_file():
+            payload = json.loads(explicit_index.read_text(encoding="utf-8"))
+            if payload.get("encoding"):
+                encoding = validate_encoding(payload["encoding"])
     args.encoding = encoding
     args.endpoint = validate_endpoint_for_dataset(dataset, getattr(args, "endpoint", "OS"))
     if args.endpoint == "PFI" and not getattr(args, "results_dir", None):
@@ -548,7 +561,13 @@ def run_one(args, dataset: str) -> Path:
     loaded = _require_field_bank(field_bank_dir, encoding)
     assert_field_bank_mask(field_bank_dir, mask_state, loaded.get("index"))
     field_index_path = Path(args.field_index) if args.field_index else loaded["dir"] / "field_index.json"
-    fields = load_candidate_fields(dataset, field_index_path=field_index_path)
+    from discovery.candidate_pool import resolve_or_fail
+
+    pool = resolve_or_fail(dataset, args, bank_index=loaded.get("index") or {})
+    if pool is not None:
+        fields = list(pool.fields)
+    else:
+        fields = load_candidate_fields(dataset, field_index_path=field_index_path)
     if not fields:
         raise ValueError(f"field_index has no fields: {field_index_path}")
 
@@ -574,6 +593,7 @@ def run_one(args, dataset: str) -> Path:
         exp_group="univariate",
         label_file=label_file,
         results_dir_base=results_root,
+        extra_args=["--allow_management_fields"] if (pool is not None and pool.research_diagnostic) else [],
     )
     rows = evaluate_all_fields(
         evaluator,
@@ -606,6 +626,10 @@ def run_one(args, dataset: str) -> Path:
             "results_dir_base": str(results_root) if results_root else "",
             "work_dir": str(work_dir),
             "results_dir": str(out_dir),
+            "pool_identity": pool.fingerprint if pool is not None else "",
+            "pool_fields": list(fields),
+            "inventory_dir": str(args.inventory) if getattr(args, "inventory", None) else "",
+            "pool": args.pool if pool is not None else "legacy",
         },
     )
     print(f"\n######## Dataset: {dataset}  univariate {encoding} {modality} ########")

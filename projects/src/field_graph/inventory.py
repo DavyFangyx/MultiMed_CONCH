@@ -29,36 +29,32 @@ RAW_STATS_ROOT = PROJECT_ROOT / "rawdata_stats"
 ANALYZER_DIR = PROJECT_ROOT / "Clinic_Analyzer"
 SPLIT_ROOT = ANALYZER_DIR / "data" / "splits" / "5foldcv"
 DATASETS_CONFIG = PROJECT_ROOT / "datasets.json"
-DEFAULT_CLASSIFICATION_PATH = (
-    PROJECT_ROOT / "ClinicDatasets" / "field_classification" / "csv"
-    / "gdc_portal_field_classification.csv"
-)
-DEFAULT_FILTER_RULES_PATH = PROJECT_ROOT / "templates" / "field_filter_rules.json"
 LANDMARK_TIME = 0
 LABEL_EVENT_THRESHOLD = 100
 DERIVED_TSS_FIELD = "field_signal_03_tss_code"
 
-# Explicit policy version.  Any semantic change to pool admission must change
-# this token so old inventory directories are not mistaken for the new rules.
-POOL_POLICY_VERSION = "field-pool-inventory-2026-12-02"
-
-POOL_POLICY = {
-    "version": POOL_POLICY_VERSION,
-    "formal_model_categories": ["D", "P"],
-    "research_categories": ["D", "P", "M"],
-    "outcome_category_excluded": "O",
-    "alignment_subcategories": ["标识符", "关联链接"],
-    "audit_subcategories": ["系统元数据"],
-    "time_anchor_rule": "days_to_* except days_to_birth; index_date",
-    "management_reference_rule": "M fields outside identifier/link/audit blocks that are usable at landmark 0",
-    "alias_rule": "R5 aliases are registered but not removed; formal and research pools both keep locally present aliases",
-    "formal_admission": "D/P with V or R variation, usable at landmark 0; aliases are not excluded",
-    "research_admission": "D/P/M with V or R variation, usable at landmark 0",
-    "value_state_rule": "V uses only real values from landmark-qualified slots; R uses observed/placeholder/missing from the same slots; untrimmed values are audit only; R and V availability are judged separately, so post-landmark V does not remove pre-landmark R variation",
-    "not_estimable_rule": "no value and no R-state variation are reported as not estimable, never filled",
-    "landmark": LANDMARK_TIME,
-    "label_event_threshold": LABEL_EVENT_THRESHOLD,
-}
+# The single authority for classification, roles, R/V states and pools lives in
+# common.field_policy.  This module only performs the read-only local inventory.
+from common.field_policy import (  # noqa: E402
+    DEFAULT_CLASSIFICATION_PATH,
+    DEFAULT_FILTER_RULES_PATH,
+    POOL_POLICY,
+    POOL_POLICY_VERSION,
+    alias_groups,
+    alias_lookup as _alias_lookup,
+    classify_field_path,
+    classify_raw_values,
+    container_paths,
+    is_time_anchor_path,
+    load_classification,
+    mapping_entity as _mapping_entity,
+    match_alias as _match_alias,
+    pool_decision,
+    r_state_token,
+    r_temporal_status as _policy_r_temporal_status,
+    support_basis as _policy_support_basis,
+    v_temporal_status as _v_temporal_status,
+)
 
 
 def _now() -> str:
@@ -133,256 +129,8 @@ def _as_float(value: Any) -> float:
     return result if math.isfinite(result) else 0.0
 
 
-def _mapping_entity(stripped: str) -> str:
-    if str(PROJECT_ROOT) not in sys.path:
-        sys.path.insert(0, str(PROJECT_ROOT))
-    from ClinicDatasets.gdc_field_tables import mapping_entity
-
-    return mapping_entity(stripped)
-
-
 def _leaf(path: str) -> str:
     return path.replace("[]", "").split(".")[-1]
-
-
-def container_paths(paths: Sequence[str]) -> set[str]:
-    """Paths that are containers of another scanned path, not scalar fields."""
-    ordered = sorted(set(str(path) for path in paths))
-    containers: set[str] = set()
-    for path in ordered:
-        if any(
-            other != path and (other.startswith(path + ".") or other.startswith(path + "[]"))
-            for other in ordered
-        ):
-            containers.add(path)
-    return containers
-
-
-def is_time_anchor_path(path: str) -> bool:
-    """Slot-time fields used by the landmark mask; days_to_birth is an age value."""
-    leaf = _leaf(path).lower()
-    if leaf == "days_to_birth":
-        return False
-    if leaf.startswith("days_to_"):
-        return True
-    return leaf == "index_date"
-
-
-def load_classification(path: str | Path | None = None) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
-    source = Path(path) if path is not None else DEFAULT_CLASSIFICATION_PATH
-    rows: list[dict[str, str]] = []
-    mapping: dict[str, dict[str, str]] = {}
-    with source.open("r", encoding="utf-8-sig", newline="") as handle:
-        for raw in csv.DictReader(handle):
-            entity = str(raw.get("entity", "")).strip()
-            field = str(raw.get("field", "")).strip()
-            category = str(raw.get("category", "")).strip().upper()
-            if not entity or not field:
-                continue
-            if category not in {"D", "P", "M", "O"}:
-                raise ValueError(f"invalid authoritative category {category!r} for {entity}.{field}")
-            key = f"{entity}.{field}"
-            if key in mapping:
-                raise ValueError(f"duplicate authoritative classification row: {key}")
-            record = {
-                "entity": entity,
-                "field": field,
-                "category": category,
-                "subcategory": str(raw.get("subcategory", "")).strip(),
-                "definition": str(raw.get("definition", "")).strip(),
-                "note": str(raw.get("note", "")).strip(),
-            }
-            mapping[key] = record
-            rows.append(record)
-    if not rows:
-        raise ValueError(f"classification table is empty: {source}")
-    return mapping, rows
-
-
-def alias_groups(rules: Mapping[str, Any]) -> list[dict[str, Any]]:
-    groups: list[dict[str, Any]] = []
-    for group in (rules.get("R5_alias") or {}).get("groups") or []:
-        canonical = str(group.get("canonical") or "").strip()
-        aliases = [str(item).strip() for item in (group.get("aliases") or []) if str(item).strip()]
-        if not canonical or not aliases:
-            continue
-        groups.append({"canonical": canonical, "aliases": aliases, "note": str(group.get("note") or "").strip()})
-    return groups
-
-
-def _alias_lookup(groups: Sequence[Mapping[str, Any]]) -> dict[str, str]:
-    lookup: dict[str, str] = {}
-    for group in groups:
-        canonical = str(group["canonical"])
-        for alias in group["aliases"]:
-            lookup[str(alias)] = canonical
-    return lookup
-
-
-def _match_alias(path: str, lookup: Mapping[str, str]) -> str | None:
-    if path in lookup:
-        return lookup[path]
-    leaf = _leaf(path)
-    for alias, canonical in lookup.items():
-        if "." not in alias and alias == leaf:
-            return canonical
-    return None
-
-
-def classify_field_path(
-    path: str,
-    all_paths: Sequence[str],
-    classification: Mapping[str, Mapping[str, str]],
-    aliases: Mapping[str, str] | None = None,
-) -> dict[str, Any]:
-    """Map one raw path to the authoritative entity/field and a structural role."""
-    containers = container_paths(all_paths)
-    aliases = aliases or {}
-    stripped = str(path).replace("[]", "")
-    entity = _mapping_entity(stripped)
-    leaf = stripped.split(".")[-1]
-    key = f"{entity}.{leaf}"
-    row = classification.get(key)
-    category = row["category"] if row else None
-    subcategory = row["subcategory"] if row else ""
-    alias_of = _match_alias(path, aliases)
-    role = "field"
-    category_source = "classification_table"
-    note = ""
-
-    if path in containers:
-        role = "container"
-        category = None
-        subcategory = ""
-        category_source = "structural_container"
-        key = ""
-    elif row is not None and subcategory in {"标识符", "关联链接"}:
-        role = "alignment"
-        category_source = "classification_subcategory"
-    elif row is not None and subcategory == "系统元数据":
-        role = "audit_metadata"
-        category_source = "classification_subcategory"
-    elif row is None and (leaf == "id" or leaf.endswith("_id")):
-        id_key = f"{entity}.id"
-        id_row = classification.get(id_key)
-        if id_row is not None:
-            row = id_row
-            category = id_row["category"]
-            subcategory = id_row["subcategory"]
-            key = id_key
-            role = "alignment"
-            category_source = "raw_record_id_to_entity_id"
-        else:
-            role = "alignment"
-            category = None
-            subcategory = ""
-            key = ""
-            category_source = "raw_record_id_without_classification"
-            note = "raw record/association id; classification table has no exact entity.id row"
-            if stripped == "project.project_id":
-                note = (
-                    "raw nested project.project_id; authoritative table has case.project_id; "
-                    "alignment only, no category guessed"
-                )
-    elif row is None:
-        role = "unmapped"
-        category = None
-        subcategory = ""
-        category_source = "not_in_classification"
-        note = "path is not in the authoritative entity+field classification; no category guessed"
-
-    return {
-        "field_path": str(path),
-        "classification_entity": entity,
-        "classification_field": leaf,
-        "classification_key": key,
-        "category": category or "",
-        "subcategory": subcategory,
-        "role": role,
-        "category_source": category_source,
-        "alias_of": alias_of or "",
-        "note": note,
-    }
-
-
-def pool_decision(
-    *,
-    category: str | None,
-    subcategory: str = "",
-    role: str = "field",
-    temporal: str = "static",
-    observed: int = 0,
-    placeholder: int = 0,
-    missing: int = 0,
-    unique_count: int = 0,
-    alias_of: str | None = None,
-    time_anchor: bool = False,
-) -> dict[str, Any]:
-    """Decide formal/research pool membership from the policy in POOL_POLICY."""
-    r_variable = sum(1 for value in (observed, placeholder, missing) if value > 0) > 1
-    v_variable = int(unique_count) > 1
-    varies = r_variable or v_variable
-    in_formal = False
-    in_research = False
-    current_use: list[str] = []
-    formal_reason = ""
-    research_reason = ""
-    admission_basis = ""
-
-    if role == "container":
-        current_use = ["container_only"]
-        research_reason = "container_not_a_field"
-    elif role == "alignment":
-        current_use = ["alignment_only"]
-        research_reason = "alignment_only"
-    elif role == "audit_metadata":
-        current_use = ["audit_only"]
-        research_reason = "system_metadata_audit_only"
-    elif role == "unmapped":
-        current_use = ["unmapped_classification"]
-        research_reason = "classification_unmapped"
-    elif category == "O":
-        current_use = ["outcome_excluded"]
-        research_reason = "category_O"
-    elif time_anchor:
-        current_use = ["time_anchor_only"]
-        research_reason = "time_anchor_not_a_feature"
-    elif not varies:
-        if temporal == "post_landmark_only":
-            current_use = ["excluded_post_landmark"]
-            research_reason = "v_post_landmark_only_no_r_variation"
-        else:
-            current_use = ["not_estimable"]
-            research_reason = "no_value_or_state_variation"
-    elif category in {"D", "P"}:
-        # R5 only records alias relations; aliases are not removed from the
-        # formal pool here.  R-state variation also admits a field: a constant
-        # V with varying observed/placeholder/missing can still carry signal.
-        in_formal = True
-        in_research = True
-        current_use = ["formal_model", "research_graph"]
-        admission_basis = "V_and_R" if v_variable and r_variable else "V" if v_variable else "R"
-    elif category == "M":
-        in_research = True
-        current_use = ["management_reference", "research_graph"]
-        formal_reason = "category_M"
-    else:
-        current_use = ["unmapped_classification"]
-        research_reason = "classification_unmapped"
-
-    if not in_formal and not formal_reason:
-        if category in {"D", "P", "M"} and in_research:
-            formal_reason = f"category_{category}" if category == "M" else "not_admitted_to_formal"
-    return {
-        "in_formal_dp_pool": in_formal,
-        "in_research_pool": in_research,
-        "current_use": current_use,
-        "formal_exclusion_reason": formal_reason,
-        "research_exclusion_reason": research_reason,
-        "formal_admission_basis": admission_basis,
-        "r_variable": r_variable,
-        "v_variable": v_variable,
-    }
 
 
 def _split_ids(study: str) -> list[str]:
@@ -514,97 +262,21 @@ def _support_flag(support_n: int, split_n: int) -> str:
     return "ok"
 
 
-def _v_temporal_status(family: str | None, observed: int, masked: int) -> str:
-    """V availability at landmark; post-diagnosis real values are masked."""
-    if family is None:
-        return "static" if observed > 0 else "no_values"
-    if observed > 0 and masked > 0:
-        return "pre_landmark_partial"
-    if observed > 0:
-        return "pre_landmark"
-    if masked > 0:
-        return "post_landmark_only"
-    return "no_values"
+def _r_temporal_status(observed: int, placeholder: int, missing: int, *,
+                       r_state_frequency: Mapping[str, int] | None = None) -> str:
+    """Backward-compatible wrapper around common.field_policy."""
+    return _policy_r_temporal_status(
+        observed, placeholder, missing, r_state_frequency=r_state_frequency
+    )
 
 
-def _r_temporal_status(observed: int, placeholder: int, missing: int) -> str:
-    """R availability from the same landmark-qualified slots as V."""
-    return "variable_pre_landmark" if sum(1 for value in (observed, placeholder, missing) if value > 0) > 1 else "constant_pre_landmark"
-
-
-def _support_basis(observed: int, placeholder: int, missing: int, unique_count: int) -> tuple[str, int]:
-    """Support is measured on the channel actually admitted: V, else minority R state."""
-    if int(unique_count) > 1 and observed > 0:
-        return "V", observed
-    counts = [value for value in (observed, placeholder, missing) if value > 0]
-    if len(counts) > 1:
-        return "R", min(counts)
-    return "", 0
-
-
-def _iter_leaf_tokens(value: Any) -> Iterable[Any]:
-    """Yield leaf tokens so list-internal placeholders are not treated as values."""
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            yield from _iter_leaf_tokens(item)
-        return
-    if isinstance(value, dict):
-        if not value:
-            yield None
-        else:
-            yield json.dumps(value, ensure_ascii=False, sort_keys=True)
-        return
-    yield value
-
-
-def classify_raw_values(values: Sequence[Any]) -> dict[str, Any]:
-    """Three-state classification over one patient's qualifying raw values.
-
-    Placeholders inside lists are recognized recursively.  If real values and
-    placeholders coexist, the real values are kept for V and the original
-    composition is retained for audit.
-    """
-    from common.missingness import classify_raw_value
-
-    valid: list[Any] = []
-    sentinel = 0
-    null = 0
-    composition: list[str] = []
-    sentinel_tokens: list[str] = []
-    for value in values:
-        for token in _iter_leaf_tokens(value):
-            state = classify_raw_value(token)
-            if state == "valid":
-                valid.append(token)
-            elif state == "sentinel":
-                sentinel += 1
-                sentinel_tokens.append(str(token))
-            else:
-                null += 1
-            if len(composition) < 5:
-                composition.append(str(token))
-    if valid:
-        state = "observed"
-    elif sentinel > 0:
-        state = "placeholder"
-    else:
-        state = "missing"
-    return {
-        "state": state,
-        "valid_values": valid,
-        "valid_count": len(valid),
-        "sentinel_count": sentinel,
-        "null_count": null,
-        "mixed_real_placeholder": bool(valid and sentinel),
-        "composition_example": "|".join(composition),
-        "composition_tokens": [str(token) for token in _iter_leaf_tokens_all(values)],
-        "sentinel_tokens": sentinel_tokens,
-    }
-
-
-def _iter_leaf_tokens_all(values: Sequence[Any]) -> Iterable[Any]:
-    for value in values:
-        yield from _iter_leaf_tokens(value)
+def _support_basis(observed: int, placeholder: int, missing: int, unique_count: int, *,
+                   r_state_frequency: Mapping[str, int] | None = None) -> tuple[str, int]:
+    """Backward-compatible wrapper around common.field_policy."""
+    return _policy_support_basis(
+        observed, placeholder, missing, unique_count,
+        r_state_frequency=r_state_frequency,
+    )
 
 
 def _landmark_raw_values(case: dict, field_path: str, landmark_state: Any,
@@ -663,17 +335,21 @@ def _availability(cases: Mapping[str, dict[str, Any]], split_ids: Sequence[str],
         pid: resolve_landmark(cases[pid], True, landmark_time=LANDMARK_TIME, dataset_name=dataset_name)
         for pid in split_ids
     }
+    from collections import Counter
+
     result: dict[str, dict[str, Any]] = {}
     for path in paths:
         observed = placeholder = missing = raw_observed = 0
         raw_placeholder = raw_missing = mixed = 0
         values: list[str] = []
         composition_examples: list[str] = []
+        r_states: Counter[str] = Counter()
         family, _ = timed_family_for_field(path)
         for pid in split_ids:
             qualified = classify_raw_values(
                 _landmark_raw_values(cases[pid], path, landmarks[pid], LANDMARK_TIME)
             )
+            r_states[r_state_token(qualified)] += 1
             raw_full = extract_path_values(cases[pid], path)
             raw_state = classify_raw_values(raw_full)
             if qualified["state"] == "observed":
@@ -697,6 +373,7 @@ def _availability(cases: Mapping[str, dict[str, Any]], split_ids: Sequence[str],
                 raw_missing += 1
         unique_values = sorted(set(values))
         masked = max(0, raw_observed - observed)
+        r_state_frequency = dict(sorted(r_states.items()))
         result[path] = {
             "observed": observed,
             "placeholder": placeholder,
@@ -709,9 +386,13 @@ def _availability(cases: Mapping[str, dict[str, Any]], split_ids: Sequence[str],
             "unique_count": len(unique_values),
             "example_values": "|".join(unique_values[:5]),
             "composition_example": "|".join(composition_examples[:5]),
+            "r_state_frequency": r_state_frequency,
+            "r_state_count": len(r_state_frequency),
             "timed_family": family or "",
             "temporal": _v_temporal_status(family, observed, masked),
-            "r_temporal": _r_temporal_status(observed, placeholder, missing),
+            "r_temporal": _r_temporal_status(
+                observed, placeholder, missing, r_state_frequency=r_state_frequency
+            ),
         }
     return result
 
@@ -736,6 +417,8 @@ def _tss_availability(split_ids: Sequence[str]) -> dict[str, Any]:
         "unique_count": len(unique),
         "example_values": "|".join(unique[:5]),
         "composition_example": "",
+        "r_state_frequency": {"observed": len(split_ids)},
+        "r_state_count": 1,
         "timed_family": "",
         "temporal": "static",
         "r_temporal": "constant_pre_landmark",
@@ -818,10 +501,12 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
             unique_count=counts["unique_count"],
             alias_of=mapped["alias_of"] or None,
             time_anchor=is_time_anchor_path(path),
+            r_state_frequency=counts["r_state_frequency"],
         )
         old_status = _old_filter_status(path, old)
         support_basis, support_n = _support_basis(
-            counts["observed"], counts["placeholder"], counts["missing"], counts["unique_count"]
+            counts["observed"], counts["placeholder"], counts["missing"], counts["unique_count"],
+            r_state_frequency=counts["r_state_frequency"],
         )
         rows.append({
             "dataset": canonical,
@@ -830,6 +515,8 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
             "timed_family": counts["timed_family"],
             "temporal_status": counts["temporal"],
             "r_temporal_status": counts["r_temporal"],
+            "r_state_frequency": json.dumps(counts["r_state_frequency"], ensure_ascii=False, sort_keys=True),
+            "r_state_count": counts["r_state_count"],
             "v_available": bool(decision["v_variable"] and counts["observed"] > 0),
             "r_available": bool(decision["r_variable"]),
             "v_post_landmark_only": counts["temporal"] == "post_landmark_only",
@@ -884,6 +571,8 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
         "timed_family": "",
         "temporal_status": tss["temporal"],
         "r_temporal_status": tss["r_temporal"],
+        "r_state_frequency": json.dumps(tss["r_state_frequency"], ensure_ascii=False, sort_keys=True),
+        "r_state_count": tss["r_state_count"],
         "v_available": True,
         "r_available": False,
         "v_post_landmark_only": False,
@@ -966,6 +655,9 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
         "research_pool_total": sum(1 for row in rows if row.get("in_research_pool")),
         "mixed_value_placeholder_fields": sum(
             1 for row in rows if int(row.get("mixed_real_placeholder_patients") or 0) > 0
+        ),
+        "r_state_multi_fields": sum(
+            1 for row in rows if row.get("role") == "field" and int(row.get("r_state_count") or 0) > 1
         ),
         "not_estimable": sum(1 for row in rows if row.get("research_exclusion_reason") == "no_value_or_state_variation"),
         "low_support_formal": sum(
@@ -1116,8 +808,8 @@ def _completion_matrix(r_environment: Mapping[str, Any], totals: Mapping[str, An
 | 项 | 状态 | 入口/证据 | 说明 |
 |---|---|---|---|
 | 分类驱动的只读字段注册与两池盘点 | 已实现（本轮） | `src/field_graph/inventory.py`、`--graph-stage inventory` | 本目录 `field_registry.csv`、`formal_dp_pool.csv`、`research_pool.csv` |
-| 完整研究池快照接入 `build_project_snapshot` | 未实现 | `src/field_graph/data.py` 仍读 `field_index.json` 并补 TSS/诊断年份 | 盘点只读，不改快照构建 |
-| 恢复字段的 CONCH 模板与 one-hot/数值编码身份 | 未实现 | `src/field_graph/prediction.py::encode_snapshot_features` 依赖旧 bank 模板 | 新字段无模板时会明确失败，不复制 canonical 编码 |
+| 完整研究池快照接入 `build_project_snapshot` | 已实现 | `src/field_graph/data.py` 以 accepted inventory 为强制输入；无 `field_index.json` 回退 | 快照与编码清单已按 RV分离 版本生成；本轮 R 状态修正后重建新版本 |
+| 恢复字段的 CONCH 模板与 one-hot/数值编码身份 | 部分实现 | `prediction.py::encode_snapshot_features` 已支持 bank/generated_spec/special 模板并保留 R 状态句；`field_pool_encoding_smoke.py` 完成清单与 SKCM/LIHC 冒烟 | 训练 bank 尚未接入；全量 CONCH 未执行 |
 | 结构阶段 M 取值、完整反向/联合超边、结构区间、逐折边 v | 未实现 | `src/field_graph/structure.py` | 当前结构边为点估计，fold 边 `v` 明确未计算 |
 | 三臂高基数/连续条件模型、校准、Cox/one-hot 对照、中心分组迁移 | 未实现 | `src/field_graph/prediction.py` | 当前替身仅支持训练侧精确条件组 |
 | 实验一本体在新 D/P 池下的固定配置/全字段/表观搜索/嵌套验证/配对 bootstrap/报表 | 未实现 | `experiments/Tests/` 与既有 nested/queue 入口 | 字段池变化后旧结果只作历史口径 |
@@ -1151,6 +843,7 @@ def _completion_matrix(r_environment: Mapping[str, Any], totals: Mapping[str, An
 - 研究池癌种×字段单元：{totals.get('research_units')}
 - 正式池中低支持或支持不足单元：{totals.get('low_support_formal_units')}
 - 实值与占位词混合的字段单元：{totals.get('mixed_value_placeholder_units')}
+- 含多个 R 状态（含不同占位词）的字段单元：{totals.get('r_state_multi_units')}
 - V 仅诊断后可得、R 仍可用的单元：{totals.get('r_usable_v_post_landmark_units')} / 全部 V 仅诊断后 {totals.get('v_post_landmark_only_units')}
 - 旧 kept 字段癌种×字段单元（仅对照，不沿用为门槛）：{totals.get('old_kept_units')}
 """
@@ -1207,6 +900,7 @@ def run_inventory(datasets: Sequence[str], out_dir: str | Path, config: Mapping[
         "category", "subcategory", "role", "category_source", "alias_of", "note",
         "old_filter_status", "old_exclusion_rule", "old_exclusion_trigger",
         "timed_family", "temporal_status", "r_temporal_status",
+        "r_state_frequency", "r_state_count",
         "v_available", "r_available", "v_post_landmark_only",
         "split_patients", "observed_patients",
         "placeholder_patients", "missing_patients", "masked_patients",
@@ -1261,7 +955,7 @@ def run_inventory(datasets: Sequence[str], out_dir: str | Path, config: Mapping[
         "audit_metadata_fields", "time_anchor_fields", "unmapped_fields",
         "formal_dp_pool", "formal_state_only", "formal_alias",
         "research_dp_pool", "research_m_pool", "research_pool_total",
-        "mixed_value_placeholder_fields",
+        "mixed_value_placeholder_fields", "r_state_multi_fields",
         "not_estimable", "low_support_formal",
         "v_post_landmark_only", "r_usable_v_post_landmark",
         "old_kept", "old_excluded",
@@ -1296,6 +990,9 @@ def run_inventory(datasets: Sequence[str], out_dir: str | Path, config: Mapping[
         ),
         "mixed_value_placeholder_units": sum(
             1 for row in all_rows if int(row.get("mixed_real_placeholder_patients") or 0) > 0
+        ),
+        "r_state_multi_units": sum(
+            1 for row in all_rows if row.get("role") == "field" and int(row.get("r_state_count") or 0) > 1
         ),
         "v_post_landmark_only_units": sum(1 for row in all_rows if row["v_post_landmark_only"]),
         "r_usable_v_post_landmark_units": sum(

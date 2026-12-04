@@ -34,6 +34,11 @@ def parser() -> argparse.ArgumentParser:
                    help="Test_6 截断预算上限 min(p(p+1)/2, cap);默认无上限(原全预算口径)")
     p.add_argument("--seed", default="0")
     p.add_argument("--field_bank_dir")
+    p.add_argument("--inventory", type=Path, default=None)
+    p.add_argument("--pool", choices=("formal", "research"), default="formal")
+    p.add_argument("--strategy", type=Path, default=None)
+    p.add_argument("--snapshot", type=Path, default=None)
+    p.add_argument("--legacy_kept", action="store_true")
     p.add_argument("--splits")
     p.add_argument("--label_file")
     p.add_argument("--results_dir")
@@ -74,7 +79,12 @@ def _command(job: dict) -> list[str]:
     for key, value in args.items():
         if value is None:
             continue
-        command.extend([f"--{LEGACY_ARG_KEYS.get(key, key)}", str(value)])
+        flag = f"--{LEGACY_ARG_KEYS.get(key, key)}"
+        if isinstance(value, bool):
+            if value:
+                command.append(flag)
+            continue
+        command.extend([flag, str(value)])
     return command
 
 

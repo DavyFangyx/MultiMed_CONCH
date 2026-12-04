@@ -243,12 +243,25 @@ def resolve_clinic_eval_job(clinic_dir: str | Path) -> dict[str, str | Path]:
             display_name = parent
             experiment = ''
         encoding = parts[idx + 1]
-        landmark_tag = parts[idx + 2]
-        if encoding not in {'prompt', 'onehot', 'joint_prompt'}:
-            raise ValueError(f'clinic_dir encoding must be prompt, onehot or joint_prompt, got: {path}')
-        if not _LANDMARK_TAG_RE.fullmatch(landmark_tag):
-            raise ValueError(f'clinic_dir landmark_tag must be landmark_none or landmark_{{N}}, got: {path}')
-        scheme = f'{encoding}__{landmark_tag}'
+        if encoding.endswith('_inventory'):
+            # outputs/{dataset}/field_bank/{prompt|onehot}_inventory/{policy}/{bank_version}/{pool}/{fit_tag}/{tag}/...
+            tail = list(parts[idx + 2:])
+            tag_index = next((i for i, value in enumerate(tail)
+                              if _LANDMARK_TAG_RE.fullmatch(value)), None)
+            if tag_index is None or tag_index < 2:
+                raise ValueError(f'clinic_dir inventory bank path is incomplete: {path}')
+            landmark_tag = tail[tag_index]
+            pool = tail[tag_index - 2]
+            fit_tag = tail[tag_index - 1]
+            encoding = encoding[:-len('_inventory')]
+            scheme = f'{encoding}_inventory__{pool}__{fit_tag}__{landmark_tag}'
+        else:
+            landmark_tag = parts[idx + 2]
+            if encoding not in {'prompt', 'onehot', 'joint_prompt'}:
+                raise ValueError(f'clinic_dir encoding must be prompt, onehot or joint_prompt, got: {path}')
+            if not _LANDMARK_TAG_RE.fullmatch(landmark_tag):
+                raise ValueError(f'clinic_dir landmark_tag must be landmark_none or landmark_{{N}}, got: {path}')
+            scheme = f'{encoding}__{landmark_tag}'
         if experiment:
             scheme = f'{experiment}__{scheme}'
     elif 'greedy' in parts:

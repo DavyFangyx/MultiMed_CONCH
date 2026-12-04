@@ -197,7 +197,8 @@ def test_materialize_prompt_dict_payload_keeps_512(tmp_path):
     out = tmp_path / "subset" / "pt"
     materialize_subset_embeddings(bank, [1, 3], out)
     sliced = torch.load(out / "TCGA-XX-0001.pt", map_location="cpu")
-    assert tuple(sliced.shape) == (2, 512)
+    matrix = sliced["matrix"] if isinstance(sliced, dict) else sliced
+    assert tuple(matrix.shape) == (2, 512)
 
 
 def test_materialize_fallback_runs_as_module(tmp_path, monkeypatch):

@@ -86,14 +86,24 @@ def test_field_identity_follows_snapshot_order() -> None:
 
 def test_field_use_guard_checks_actual_fields() -> None:
     snapshot = _snapshot()
-    validate_field_use(snapshot, ["f_cat", "f_num"], mode="formal")
+    classification = {
+        f"case.{name}": {
+            "entity": "case", "field": name, "category": category,
+            "subcategory": "", "definition": "", "note": "",
+        }
+        for name, category in (("f_cat", "D"), ("f_num", "D"), ("f_m", "M"), ("f_o", "O"))
+    }
+    validate_field_use(snapshot, ["f_cat", "f_num"], mode="formal", classification=classification)
     with pytest.raises(ValueError):
-        validate_field_use(snapshot, ["f_cat", "f_m"], mode="formal")
+        validate_field_use(snapshot, ["f_cat", "f_m"], mode="formal", classification=classification)
     with pytest.raises(ValueError):
-        validate_field_use(snapshot, ["f_cat", "f_o"], mode="research_diagnostic")
+        validate_field_use(snapshot, ["f_cat", "f_o"], mode="research_diagnostic", classification=classification)
     with pytest.raises(ValueError):
-        validate_field_use(snapshot, ["f_cat", "f_m"], mode="research_diagnostic")
-    validate_field_use(snapshot, ["f_cat", "f_m"], mode="research_diagnostic", allow_management=True)
+        validate_field_use(snapshot, ["f_cat", "f_m"], mode="research_diagnostic", classification=classification)
+    validate_field_use(
+        snapshot, ["f_cat", "f_m"], mode="research_diagnostic",
+        allow_management=True, classification=classification,
+    )
 
 
 def test_formal_entry_field_policy() -> None:

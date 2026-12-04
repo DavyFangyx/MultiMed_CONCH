@@ -352,8 +352,9 @@ def _collate_survpgc_f(batch):
         clinical_data_list.append(item[6])
 
     mask = torch.stack([item[7] for item in batch], dim=0)
+    clinic_mask = torch.stack([item[8] for item in batch], dim=0)
 
-    return [img, omic, clinic, label, event_time, c, clinical_data_list, mask]
+    return [img, omic, clinic, label, event_time, c, clinical_data_list, mask, clinic_mask]
 
 
 def _collate_survpg_f(batch):
@@ -379,7 +380,8 @@ def _collate_survpc_f(batch):
     for item in batch:
         clinical_data_list.append(item[5])
     mask = torch.stack([item[6] for item in batch], dim=0)
-    return [img, clinic, label, event_time, c, clinical_data_list, mask]
+    clinic_mask = torch.stack([item[7] for item in batch], dim=0)
+    return [img, clinic, label, event_time, c, clinical_data_list, mask, clinic_mask]
 
 
 def _collate_survgc_f(batch):
@@ -392,8 +394,9 @@ def _collate_survgc_f(batch):
     clinical_data_list = []
     for item in batch:
         clinical_data_list.append(item[6])
+    clinic_mask = torch.stack([item[7] for item in batch], dim=0)
 
-    return [img, clinic, omic, label, event_time, c, clinical_data_list]
+    return [img, clinic, omic, label, event_time, c, clinical_data_list, clinic_mask]
 
 def _collate_survp_f(batch):
     img = torch.stack([item[0] for item in batch])
@@ -429,8 +432,9 @@ def _collate_clinic_f(batch):
     clinical_data_list = []
     for item in batch:
         clinical_data_list.append(item[5])
+    clinic_mask = torch.stack([item[6] for item in batch], dim=0)
 
-    return [img, clinic, label, event_time, c, clinical_data_list]
+    return [img, clinic, label, event_time, c, clinical_data_list, clinic_mask]
 
 
 def _make_weights_for_balanced_classes_split(dataset):

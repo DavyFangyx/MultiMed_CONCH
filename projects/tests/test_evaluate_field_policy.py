@@ -27,19 +27,18 @@ def test_default_path_checks_actual_bank_fields(tmp_path: Path) -> None:
     indices, fields, fp = resolve_field_indices(str(clinic_dir))
     assert indices is None
     assert fields == ["primary_site", "diagnoses[].ajcc_pathologic_stage"]
-    assert fp
+    assert fp is None
 
     _bank(tmp_path / "m", ["primary_site", "demographic.age_is_obfuscated"])
     with pytest.raises(ValueError, match="non-D/P"):
         resolve_field_indices(str(tmp_path / "m" / "TCGA-TEST" / "field_bank" / "prompt" / "landmark_0" / "embeddings" / "pt"))
 
 
-def test_default_path_checks_bank_fingerprint(tmp_path: Path) -> None:
+def test_bank_fingerprint_is_ignored(tmp_path: Path) -> None:
     clinic_dir, _ = _bank(tmp_path, ["primary_site", "diagnoses[].ajcc_pathologic_stage"])
-    indices, fields, fp = resolve_field_indices(str(clinic_dir))
-    assert indices is None and fp
-    with pytest.raises(SystemExit, match="指纹不一致"):
-        resolve_field_indices(str(clinic_dir), bank_fp="wrong-fingerprint")
+    indices, fields, fp = resolve_field_indices(str(clinic_dir), bank_fp="wrong-fingerprint")
+    assert indices is None and fp is None
+    assert fields == ["primary_site", "diagnoses[].ajcc_pathologic_stage"]
 
 
 def test_default_path_requires_identifiable_fields(tmp_path: Path) -> None:

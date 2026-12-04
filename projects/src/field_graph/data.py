@@ -31,57 +31,26 @@ import csv
 import hashlib
 import json
 import math
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CLASSIFICATION_PATH = (
-    PROJECT_ROOT / "ClinicDatasets" / "field_classification" / "csv"
-    / "gdc_portal_field_classification.csv"
+if str(PROJECT_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from common.field_policy import (  # noqa: E402
+    AUXILIARY_FIELDS as _AUXILIARY_FIELDS,
+    DEFAULT_CLASSIFICATION_PATH,
+    classification_candidates as _classification_candidates,
+    authoritative_categories,
+    is_observed_state,
+    r_state_token,
 )
 
-_MISSING = {
-    "",
-    "null",
-    "none",
-    "missing",
-    "not reported",
-    "unknown",
-    "not applicable",
-    "not available",
-    "not evaluated",
-    "not otherwise specified",
-    "indeterminate",
-    "cannot be assessed",
-    "unspecified",
-    "na",
-    "n/a",
-    "--",
-}
-_OBSERVED = {"observed", "valid", "present", "has_value", "real", "value", "1", "true"}
 _CATEGORIES = {"D", "P", "M", "O"}
-_ENTITY_MAP = {
-    "diagnoses": "diagnosis",
-    "exposures": "exposure",
-    "family_histories": "family_history",
-    "follow_ups": "follow_up",
-    "treatments": "treatment",
-    "pathology_details": "pathology_detail",
-    "molecular_tests": "molecular_test",
-    "other_clinical_attributes": "other_clinical_attribute",
-    "demographic": "demographic",
-    "case": "case",
-    "project": "project",
-}
-_AUXILIARY_FIELDS = {
-    "field_signal_03_tss_code": {
-        "category": "M",
-        "source": "patient_id TCGA barcode second segment",
-        "derivation": "explicit_tss_barcode_rule",
-    },
-}
 
 
 def load_snapshot(source: str | Path | dict[str, Any]) -> dict[str, Any]:
@@ -107,32 +76,6 @@ def load(source: str | Path | dict[str, Any]) -> dict[str, Any]:
     return load_snapshot(source)
 
 
-def _norm(text: Any) -> str:
-    return " ".join(str(text).strip().lower().split())
-
-
-def is_observed_state(value: Any) -> bool:
-    """Interpret an R-state without changing the original token."""
-
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return False
-    token = _norm(value)
-    if "|" in token:
-        parts = [part.strip() for part in token.split("|") if part.strip()]
-        if not parts:
-            return False
-        return any(part not in _MISSING and part not in {"sentinel", "null", "missing"} for part in parts)
-    if token in _MISSING or token in {"sentinel", "null", "missing"}:
-        return False
-    if token in _OBSERVED:
-        return True
-    # A snapshot may retain the raw observed value in R.  Explicit sentinel
-    # words are unavailable; every other non-empty token is an observed state.
-    return bool(token)
-
-
 def _field_entries(fields: Any) -> list[tuple[str, dict[str, Any]]]:
     if isinstance(fields, dict):
         entries: list[tuple[str, dict[str, Any]]] = []
@@ -153,52 +96,6 @@ def _field_entries(fields: Any) -> list[tuple[str, dict[str, Any]]]:
             entries.append((str(key), dict(item)))
         return entries
     return []
-
-
-def _classification(path: Path) -> tuple[dict[str, str], list[dict[str, str]]]:
-    mapping: dict[str, str] = {}
-    rows: list[dict[str, str]] = []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        for row in csv.DictReader(handle):
-            entity = str(row.get("entity", "")).strip()
-            field = str(row.get("field", "")).strip()
-            category = str(row.get("category", "")).strip().upper()
-            if not entity or not field:
-                continue
-            record = {"entity": entity, "field": field, "category": category}
-            rows.append(record)
-            candidate = f"{entity}.{field}"
-            if candidate in mapping and mapping[candidate] != category:
-                raise ValueError(f"conflicting authoritative category for {candidate}")
-            mapping[candidate] = category
-    return mapping, rows
-
-
-def authoritative_categories(path: str | Path | None = None) -> dict[str, str]:
-    """Read the authoritative GDC classification table."""
-
-    mapping, _ = _classification(Path(path) if path is not None else DEFAULT_CLASSIFICATION_PATH)
-    return mapping
-
-
-def _classification_candidates(field_id: str, info: dict[str, Any]) -> list[str]:
-    raw = str(field_id).strip()
-    candidates = [raw, raw.replace("[]", "")]
-    if "." not in raw.replace("[]", ""):
-        candidates.append(f"case.{raw.replace('[]', '')}")
-    entity = info.get("entity")
-    field = info.get("field")
-    if entity is not None and field is not None:
-        candidates.extend([f"{entity}.{field}", f"{str(entity).rstrip('s')}.{field}"])
-    if "." in raw:
-        parts = [part.replace("[]", "") for part in raw.split(".")]
-        field = parts[-1]
-        entity = _ENTITY_MAP.get(parts[0], parts[0])
-        for part in parts[1:-1]:
-            if part in _ENTITY_MAP:
-                entity = _ENTITY_MAP[part]
-        candidates.append(f"{entity}.{field}")
-    return list(dict.fromkeys(candidates))
 
 
 def _labels_map(labels: Any) -> dict[str, dict[str, Any]]:
@@ -446,35 +343,6 @@ def require_preflight(data: dict[str, Any], classification_path: str | Path | No
     return report
 
 
-def _raw_scalar_values(values: list[Any]) -> list[Any]:
-    if len(values) == 1 and isinstance(values[0], list):
-        return list(values[0])
-    return list(values)
-
-
-def _raw_state(values: list[Any]) -> tuple[str, Any | None]:
-    """Classify raw values while preserving a mixed observed/sentinel payload."""
-    values = _raw_scalar_values(values)
-    flat: list[Any] = []
-    for value in values:
-        flat.extend(value if isinstance(value, list) else [value])
-    if not flat:
-        return "missing", None
-    valid, sentinel = [], []
-    for value in flat:
-        if value is None or _norm(value) in _MISSING:
-            sentinel.append(value)
-        else:
-            valid.append(value)
-    if not valid:
-        return "sentinel" if sentinel else "missing", None
-    if len(valid) == 1 and not sentinel:
-        aggregate: Any = valid[0]
-    else:
-        aggregate = {"observed": valid, "sentinel": sentinel}
-    return "observed", aggregate
-
-
 def _read_split_folds(split_root: Path, study: str) -> list[dict[str, Any]]:
     folds = []
     for index in range(5):
@@ -719,10 +587,8 @@ def build_project_snapshot(
                 v_values[pid] = collapsed
                 if classified["mixed_real_placeholder"]:
                     r_composition[pid] = "|".join(classified["composition_tokens"])
-            elif classified["state"] == "placeholder":
-                r_values[pid] = "|".join(sorted(set(classified["sentinel_tokens"]))) or "not reported"
             else:
-                r_values[pid] = "missing"
+                r_values[pid] = r_state_token(classified)
         node = {"R": r_values, "V": v_values}
         if r_composition:
             node["R_composition"] = r_composition

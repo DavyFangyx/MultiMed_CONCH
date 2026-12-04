@@ -231,7 +231,7 @@ def run_arm(study: str, ds: str, arm: str, bank_dir: str, bank_fp: str,
             fold_rows = []
             max_risk_err = 0.0
             for count, data in enumerate(loader):
-                data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic = _unpack_data(
+                data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic, clinic_mask = _unpack_data(
                     modality, device, data)
                 case_id = str(val_split.metadata["case_id"].iloc[count])
                 slide_id = str(val_split.metadata["slide_id"].iloc[count])
@@ -239,10 +239,11 @@ def run_arm(study: str, ds: str, arm: str, bank_dir: str, bank_fp: str,
                 with torch.no_grad():
                     if modality == "survpc_f":
                         h = model(x_path=data_WSI.to(device), x_clinic=data_clinic.to(device),
-                                  return_attn=False)
+                                  clinic_mask=clinic_mask, return_attn=False)
                     else:
                         h = model(x_path=data_WSI.to(device), x_clinic=data_clinic.to(device),
-                                  x_omic=data_omics.to(device), return_attn=False)
+                                  x_omic=data_omics.to(device), clinic_mask=clinic_mask,
+                                  return_attn=False)
                 if len(h.shape) == 1:
                     h = h.unsqueeze(0)
                 risk, _ = _calculate_risk(h, "nll_surv")
@@ -257,8 +258,15 @@ def run_arm(study: str, ds: str, arm: str, bank_dir: str, bank_fp: str,
                         wsi_embed = model.wsi_projection_net(data_WSI.to(device))
                         clinic_embed = model.clinic_projection_net(data_clinic.to(device))
                         tokens = torch.cat([clinic_embed, wsi_embed], dim=1)
+                        token_mask = None
+                        if clinic_mask is not None:
+                            token_mask = torch.cat([
+                                clinic_mask.to(device).bool(),
+                                torch.ones((tokens.shape[0], wsi_embed.shape[1]),
+                                           dtype=torch.bool, device=device),
+                            ], dim=1)
                         mm_embed, attn_p, cross_p, cross_h = model.cross_attender(
-                            x=tokens, mask=None, return_attention=True)
+                            x=tokens, mask=token_mask, return_attention=True)
                         mm2 = model.feed_forward(mm_embed)
                         mm2 = model.layer_norm(mm2)
                         p = torch.mean(mm2[:, :model.num_clinic, :], dim=1)

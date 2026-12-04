@@ -240,13 +240,15 @@ def _bash_quote(value: str) -> str:
 
 
 def conf_filename(study: str, scheme: str, modality: str, landmark_tag: str = "",
-                  family: str = "", encoding: str = "") -> str:
+                  family: str = "", encoding: str = "", identity_tag: str = "") -> str:
     name = f"{family}{study}__{scheme}"
     if landmark_tag:
         name = f"{name}__{landmark_tag}"
     name = f"{name}__{modality}"
     if encoding:
         name = f"{name}__{encoding}"
+    if identity_tag:
+        name = f"{name}__id_{identity_tag}"
     return f"{name}.conf"
 
 
@@ -268,10 +270,18 @@ def conf_text(
     field_full: bool = False,
     field_joint: bool = False,
     bank_fp: str | None = None,
+    task_id: str | None = None,
+    pool_id: str | None = None,
+    strategy_id: str | None = None,
+    onehot_snapshot: Path | str | None = None,
+    onehot_fields: str | None = None,
+    fixed_final_epoch: bool = False,
+    run_name: str | None = None,
 ) -> str:
-    run_name = f"{study}__{scheme}"
-    if landmark_tag:
-        run_name = f"{run_name}__{landmark_tag}"
+    if run_name is None:
+        run_name = f"{study}__{scheme}"
+        if landmark_tag:
+            run_name = f"{run_name}__{landmark_tag}"
     lines = [
         "KIND=cindex",
         f"EXP_GROUP={_bash_quote(exp_group or ANALYZER_EXP_GROUP)}",
@@ -299,6 +309,18 @@ def conf_text(
     if bank_fp is not None:
         # bank 指纹:bank 重建后 conf 语义漂移 → 训练时失败
         lines.append(f"BANK_FP={_bash_quote(str(bank_fp))}")
+    if task_id is not None:
+        lines.append(f"TASK_ID={_bash_quote(str(task_id))}")
+    if pool_id is not None:
+        lines.append(f"POOL_ID={_bash_quote(str(pool_id))}")
+    if strategy_id is not None:
+        lines.append(f"STRATEGY_ID={_bash_quote(str(strategy_id))}")
+    if onehot_snapshot is not None:
+        lines.append(f"ONEHOT_SNAPSHOT={_bash_quote(str(Path(onehot_snapshot)))}")
+    if onehot_fields is not None:
+        lines.append(f"ONEHOT_FIELDS={_bash_quote(str(onehot_fields))}")
+    if fixed_final_epoch:
+        lines.append("FIXED_FINAL_EPOCH=1")
     if label_file is not None:
         # Test_1b risk set + time-origin shift: run.sh prefers LABEL_FILE_PATH over
         # the default metadata CSV; the split files stay untouched.
@@ -428,6 +450,10 @@ def iter_cindex_jobs(
     landmark_tag: str = "",
     landmark_time=None,
     greedy_result_json_override: Path | str | None = None,
+    identity_tag: str = "",
+    pool_id: str = "",
+    strategy_id: str = "",
+    task_id: str = "",
 ) -> list[dict]:
     if not dataset_name:
         raise ValueError("cindex 需要 --dataset，不能走单 JSON 模式")
@@ -524,6 +550,10 @@ def iter_cindex_jobs(
                     continue
             job_label_file = slide_label_file if modality in MULTIMODAL_MODALITIES else label_file
             job_label_stats = slide_label_stats if modality in MULTIMODAL_MODALITIES else label_stats
+            resolved_identity = bank_fp if identity_tag == "auto" else identity_tag
+            run_name = f"{study}__{scheme}__{run_tag}" if run_tag else f"{study}__{scheme}"
+            if resolved_identity:
+                run_name = f"{run_name}__id_{resolved_identity}"
             out.append(
                 {
                     "dataset": dataset_name,
@@ -547,16 +577,20 @@ def iter_cindex_jobs(
                     "field_full": field_full,
                     "field_joint": field_joint,
                     "bank_fp": bank_fp,
-                    "run_name": f"{study}__{scheme}__{run_tag}" if run_tag else f"{study}__{scheme}",
+                    "run_name": run_name,
                     "conf_name": conf_filename(study, scheme, modality, run_tag,
                                                 family=conf_prefix,
-                                                encoding="" if bank_encoding == "prompt" else bank_encoding),
+                                                encoding="" if bank_encoding == "prompt" else bank_encoding,
+                                                identity_tag=resolved_identity),
+                    "task_id": task_id or resolved_identity,
+                    "pool_id": pool_id,
+                    "strategy_id": strategy_id,
                     "seed": int(seed),
                     "max_epochs": max_epochs,
                     "out_dir": results_dir(
                         DEFAULT_ANALYZER_DIR,
                         exp_group,
-                        f"{study}__{scheme}__{run_tag}" if run_tag else f"{study}__{scheme}",
+                        run_name,
                         modality,
                         results_dir_base=results_base,
                     ),
@@ -709,6 +743,9 @@ def enqueue_cindex_jobs(
             field_full=bool(job.get("field_full", False)),
             field_joint=bool(job.get("field_joint", False)),
             bank_fp=job.get("bank_fp"),
+            task_id=job.get("task_id"),
+            pool_id=job.get("pool_id"),
+            strategy_id=job.get("strategy_id"),
         )
         failed = root / "failed" / name
         dest = root / "queue" / name

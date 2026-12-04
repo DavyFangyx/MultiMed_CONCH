@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -8,11 +7,6 @@ from pathlib import Path
 from .cache import SCHEMA_VERSION, SQLiteCache, make_cache_key
 from .config import N_FOLDS, budget_for
 from .types import BudgetExhausted, EvalResult
-
-
-def _hash_file(path):
-    data = Path(path).read_bytes()
-    return hashlib.sha256(data).hexdigest()
 
 
 class Evaluator:
@@ -26,8 +20,10 @@ class Evaluator:
     def __init__(self, inner, fields, *, budget=None, seed=0, cache=None,
                  dataset="", landmark_tag="", encoding="prompt",
                      modality="mlp_clinic_flatten", field_index_hash="",
-                 split_hashes=(), train_args_hash="", label_hash="", jsonl_path=None,
-                 run_id="", algorithm="", field_indices=None, n_folds=N_FOLDS):
+                 split_hashes=(), train_args_hash="", label_hash="", pool_identity="",
+                 bank_fp="", encoding_identity="", patient_identity="", fields_order=None,
+                 protocol="", jsonl_path=None, run_id="", algorithm="", field_indices=None,
+                 n_folds=N_FOLDS):
         self.n_folds = int(n_folds)
         if self.n_folds < 1:
             raise ValueError("n_folds must be a positive integer")
@@ -45,8 +41,7 @@ class Evaluator:
         self.cache = cache if isinstance(cache, SQLiteCache) or cache is None else SQLiteCache(cache)
         self._cache_args = dict(dataset=dataset, landmark_tag=landmark_tag, encoding=encoding,
                                 modality=modality, seed=self.seed,
-                                field_index_hash=field_index_hash, split_hashes=split_hashes,
-                                train_args_hash=train_args_hash, label_hash=label_hash)
+                                fields_order=fields_order, protocol=protocol)
         self.jsonl_path = Path(jsonl_path) if jsonl_path else None
         self.run_id, self.algorithm = str(run_id), str(algorithm)
         self.dataset, self.landmark_tag, self.encoding, self.modality = dataset, landmark_tag, encoding, modality

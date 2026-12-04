@@ -20,7 +20,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -150,27 +149,41 @@ def bank_field_index(bank_root: Path) -> Path:
 
 
 def bank_fingerprint(bank_root: Path) -> str:
-    """field_index.json 的字段名单指纹(sha256 前 16 位)。
+    """field_index.json 的内容指纹(sha256 前 16 位)。
 
-    用途:enqueue 时写进 conf,训练时对不上即失败——防 bank 重建后
-    conf 语义静默漂移(与 cache.sqlite label 哈希同一纪律)。
+    旧 bank 保持字段名单哈希;inventory R/V bank 还包含 row_layout/
+    column_layout、inventory provenance 与编码身份。用途:enqueue 时写进
+    conf,训练时对不上即失败——防 bank 重建后 conf 语义静默漂移。
     """
     index_path = bank_field_index(bank_root)
     if not index_path.exists():
         return ""
     payload = json.loads(index_path.read_text(encoding="utf-8"))
-    blob = json.dumps(payload.get("fields") or [], ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+    from discovery.inventory_bank import bank_fingerprint as _layout_fingerprint
+
+    return _layout_fingerprint(payload)
 
 
 def resolve_field_indices(bank_root: Path, wanted_fields: list[str]) -> tuple[list[int], list[str]]:
-    """字段名单 ∩ bank 字段 → 列位号(保留名单顺序;不在 bank 的字段丢弃)。"""
+    """逻辑字段名单 → 物理行位号(保留名单顺序;缺字段硬失败)。
+
+    旧 bank 一字段一行;inventory prompt_rv bank 每字段 R/V 两行,
+    整字段删除会同时删除两行。消费者不能把逻辑字段数当物理行数。
+    """
     index_path = bank_field_index(bank_root)
     if not index_path.exists():
         raise FileNotFoundError(f"bank field_index 缺失: {index_path}")
-    bank_fields = json.loads(index_path.read_text(encoding="utf-8"))["fields"]
-    keep = [f for f in wanted_fields if f in bank_fields]
-    return [bank_fields.index(f) for f in keep], keep
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    bank_fields = [str(f) for f in index["fields"]]
+    missing = [f for f in wanted_fields if f not in bank_fields]
+    if missing:
+        raise ValueError(
+            f"requested field list is not fully covered by the encoded bank; "
+            f"missing {len(missing)} fields: {missing}"
+        )
+    from discovery.inventory_bank import physical_rows
+
+    return physical_rows(index, wanted_fields), list(wanted_fields)
 
 
 def template_fields(template_json: Path) -> list[str]:

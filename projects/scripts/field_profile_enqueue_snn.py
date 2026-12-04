@@ -66,8 +66,9 @@ def bank_dirs(ds: str, encoding: str):
     return pt, fields, bank_fingerprint(fields)
 
 
-def write_field_list(arm: str, fields: list[str]) -> Path:
-    path = FIELD_LISTS_DIR / f"{arm}.json"
+def write_field_list(arm: str, fields: list[str], bank_fp: str = "") -> Path:
+    suffix = f"__id_{bank_fp}" if bank_fp else ""
+    path = FIELD_LISTS_DIR / f"{arm}{suffix}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         path.write_text(
@@ -79,7 +80,7 @@ def write_field_list(arm: str, fields: list[str]) -> Path:
 
 def conf_text(*, study: str, ds: str, arm: str, run_arm: str, clinic_dir: Path,
               bank_fp: str, field_template: Path | None, field_full: bool) -> str:
-    run_name = f"tcga_{study}__fp_{run_arm}_{ds}__landmark_0"
+    run_name = f"tcga_{study}__fp_{run_arm}_{ds}__landmark_0__id_{bank_fp}"
     lines = [
         "KIND=cindex",
         f"EXP_GROUP='{EXP_GROUP}'",
@@ -172,17 +173,17 @@ def main() -> int:
         jobs.append(("full", "full", pt_prompt, fp_prompt, None, True, "prompt"))
         for idx, field in enumerate(fields_prompt):
             arm = f"solo_f{idx}"
-            tpl = write_field_list(f"{ds}/{arm}", [field])
+            tpl = write_field_list(f"{ds}/{arm}", [field], fp_prompt)
             jobs.append((arm, arm, pt_prompt, fp_prompt, tpl, False, "prompt"))
         for idx, field in enumerate(fields_prompt):
             arm = f"del_f{idx}"
             others = [f for j, f in enumerate(fields_prompt) if j != idx]
-            tpl = write_field_list(f"{ds}/{arm}", others)
+            tpl = write_field_list(f"{ds}/{arm}", others, fp_prompt)
             jobs.append((arm, arm, pt_prompt, fp_prompt, tpl, False, "prompt"))
         for idx, field in enumerate(fields_onehot):
             arm = f"solo_oh_f{idx}"   # RUN_NAME 与 prompt solo 区分,防同目录覆盖
             run_arm = f"solo_oh_f{idx}"
-            tpl = write_field_list(f"{ds}/{arm}", [field])
+            tpl = write_field_list(f"{ds}/{arm}", [field], fp_onehot)
             jobs.append((arm, run_arm, pt_onehot, fp_onehot, tpl, False, "onehot"))
 
         manifest["arms"][ds] = {
@@ -194,9 +195,9 @@ def main() -> int:
 
         for arm, run_arm, clinic_dir, bank_fp, tpl, full, encoding in jobs:
             if encoding == "prompt":
-                name = f"fp_snn__{study}__{arm}__landmark_0.conf"
+                name = f"fp_snn__{study}__{arm}__landmark_0__id_{bank_fp}.conf"
             else:
-                name = f"fp_snn_oh__{study}__{arm}__landmark_0.conf"
+                name = f"fp_snn_oh__{study}__{arm}__landmark_0__id_{bank_fp}.conf"
             found = existing_conf(name)
             if found is not None:
                 existing += 1

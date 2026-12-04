@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -73,7 +72,9 @@ def load_univariate_prior(dataset, landmark_tag, seed, fields, split_dir, *,
 
 def run_one(*, algo, seed, fields, inner, output=None, budget=None, cache=None,
             field_index_hash="", split_hashes=(), train_args_hash="", label_hash="",
-            dataset="", landmark_tag="", encoding="prompt", modality=MODALITY,
+            pool_identity="", bank_fp="", encoding_identity="", patient_identity="",
+            fields_order=None, protocol="", dataset="", landmark_tag="", encoding="prompt",
+            modality=MODALITY,
             univariate_scores=None, univariate_folds=None, univariate_rows=None,
             semantic_embeddings=None, field_indices=None, stop_mode=DEFAULT_STOP_MODE,
             n_folds=N_FOLDS, run_id=None):
@@ -81,6 +82,9 @@ def run_one(*, algo, seed, fields, inner, output=None, budget=None, cache=None,
     ev = Evaluator(inner, fields, seed=seed, budget=budget,
                    cache=cache, field_index_hash=field_index_hash, split_hashes=split_hashes,
                    train_args_hash=train_args_hash, label_hash=label_hash,
+                   pool_identity=pool_identity, bank_fp=bank_fp,
+                   encoding_identity=encoding_identity, patient_identity=patient_identity,
+                   fields_order=fields_order, protocol=protocol,
                    dataset=dataset, landmark_tag=landmark_tag, encoding=encoding,
                    modality=modality,
                    run_id=run_id or f"{getattr(inner, 'dataset', '')}-{seed}", algorithm=algo,
@@ -131,6 +135,15 @@ def main(argv=None):
     parser.add_argument("--endpoint", default="OS", choices=("OS", "PFI"),
                         help="生存终点配置；默认 OS。PFI 使用隔离的 CDR 标签与 splits。")
     parser.add_argument("--field_bank_dir", default=None)
+    parser.add_argument("--inventory", type=Path, default=None,
+                        help="accepted inventory directory; required unless --legacy_kept")
+    parser.add_argument("--pool", choices=("formal", "research"), default="formal")
+    parser.add_argument("--strategy", type=Path, default=None,
+                        help="declared strategy JSON for the candidate pool")
+    parser.add_argument("--snapshot", type=Path, default=None,
+                        help="accepted snapshot for training-side strategy statistics")
+    parser.add_argument("--legacy_kept", action="store_true",
+                        help="explicit legacy mode: use the old bank field list")
     parser.add_argument("--splits", default=None)
     parser.add_argument("--label_file", default=None, help="覆盖默认 label 文件(如 CDR-PFI 标签)")
     parser.add_argument(
@@ -171,10 +184,38 @@ def main(argv=None):
     modalities = parse_modalities(args.inner_analyzer)
     ensure_modalities_allowed(args.dataset, modalities)
     bank_dir = Path(args.field_bank_dir) if args.field_bank_dir else dataset_field_bank_dir(args.dataset, "prompt", tag)
-    encoding = "onehot" if "onehot" in Path(bank_dir).parts else "prompt"
-    loaded = load_field_bank(bank_dir, encoding=encoding)
-    fields = tuple(loaded["fields"])
-    full_fields = fields
+    loaded = load_field_bank(bank_dir)
+    encoding = loaded["encoding"]
+    from discovery.candidate_pool import resolve_candidate_pool, resolve_or_fail
+
+    strategy_spec = None
+    strategy_needs_stats = False
+    if args.strategy is not None:
+        from common.field_policy import StrategySpec
+
+        strategy_spec = StrategySpec.from_dict(json.loads(Path(args.strategy).read_text(encoding="utf-8")))
+        strategy_needs_stats = any(
+            str(rule.get("rule") or rule.get("name") or "") in {"R3_coverage", "R4_degenerate"}
+            for rule in strategy_spec.rules
+        )
+    if strategy_needs_stats:
+        if args.snapshot is None:
+            raise ValueError("statistical strategy in search requires --snapshot for per-fold stats")
+        if args.inventory is None:
+            raise ValueError("statistical strategy in search requires --inventory")
+        base_pool_name = "research" if strategy_spec.include_management else args.pool
+        pool = resolve_candidate_pool(args.dataset, inventory_dir=args.inventory, pool=base_pool_name)
+        fields = tuple(pool.fields)
+    else:
+        pool = resolve_or_fail(args.dataset, args, bank_index=loaded.get("index") or {})
+        fields = tuple(pool.fields) if pool is not None else tuple(loaded["fields"])
+    full_fields = tuple(loaded["fields"])
+    management_args = (
+        ["--allow_management_fields"]
+        if (pool is not None and pool.research_diagnostic)
+        or (strategy_spec is not None and strategy_spec.include_management)
+        else []
+    )
     split_dir = Path(args.splits) if args.splits else default_analyzer_split_dir(args.dataset, endpoint=endpoint)
     seeds = parse_seeds(args.seed)
     if args.algo == "ANCHOR_TIMING" and (seeds != [0] or args.dataset not in ANCHOR_TIMING_DATASETS):
@@ -213,19 +254,16 @@ def main(argv=None):
         base_root = search_root / "anchor" / "prompt" / tag / args.dataset / args.algo
     else:
         base_root = search_root / "prompt" / tag / args.dataset / args.algo
-    index_path = bank_dir / "field_index.json"
-    index_hash = hashlib.sha256(index_path.read_bytes()).hexdigest() if index_path.exists() else ""
-    split_hashes = tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(split_dir.glob("splits_*.csv")))
     from greedy.data import default_label_file_for
     label_path = default_label_file_for(args.dataset, label_file=args.label_file, endpoint=endpoint)
     if label_path is None:
         raise FileNotFoundError(f"{args.dataset}: {endpoint} label file is missing")
-    label_hash = hashlib.sha256(label_path.read_bytes()).hexdigest()
     results_dir_base = args.results_dir or (
         str(endpoint_results_root(endpoint)) if endpoint != "OS" else None
     )
-    cache = SQLiteCache(search_root / "cache.sqlite")
     for modality in modalities:
+        protocol = ("clinic_cox_converged_lbfgs_l2_0.001"
+                    if modality == "clinic_cox" else "mlp_snn_12")
         base = base_root / modality
         fields = fields_by_modality[modality]
         field_indices = tuple(full_fields.index(field) for field in fields)
@@ -251,18 +289,22 @@ def main(argv=None):
             semantic = np.zeros((len(fields), 1), dtype=float)
         for seed in seeds:
             out = base / f"seed_{seed}"
+            cache = SQLiteCache(out / "cache.sqlite")
             inner = ClinicSubsetEvaluator(args.dataset, list(full_fields), None, field_bank_dir=bank_dir,
                                           work_dir=out / "clinic", modality=modality, seed=seed,
                                           max_epochs=args.max_epochs, split_dir=split_dir,
                                           landmark_tag=tag, conch_python=args.conch_python,
                                           label_file=str(label_path) if label_path else None,
-                                          results_dir_base=results_dir_base)
+                                          results_dir_base=results_dir_base,
+                                          extra_args=list(management_args),
+                                          strategy_spec=strategy_spec if strategy_needs_stats else None,
+                                          strategy_snapshot=args.snapshot if strategy_needs_stats else None,
+                                          strategy_inventory=args.inventory if strategy_needs_stats else None,
+                                          strategy_pool=args.pool)
             if args.algo == "ANCHOR_TIMING":
                 timing_evaluator = Evaluator(
                     inner, fields, seed=0, budget=budget_for(len(fields)), cache=cache,
-                    field_index_hash=index_hash, split_hashes=split_hashes,
-                    train_args_hash=hashlib.sha256(json.dumps({"max_epochs": args.max_epochs, "modality": modality, "results_dir": args.results_dir}, sort_keys=True).encode()).hexdigest(),
-                    label_hash=label_hash,
+                    fields_order=list(fields), protocol=protocol,
                     dataset=args.dataset, landmark_tag=tag, modality=modality,
                     run_id=f"timing-{args.dataset}-{tag}", algorithm=args.algo,
                     jsonl_path=out / "evaluations.jsonl", field_indices=field_indices,
@@ -290,9 +332,7 @@ def main(argv=None):
             run_budget = 2 ** len(fields) - 1 if args.algo == "ANCHOR" else budget_cap_for(len(fields), args.budget_cap)
             result = run_one(algo=args.algo, seed=seed, fields=fields, inner=inner,
                              output=out, budget=run_budget, cache=cache,
-                             field_index_hash=index_hash, split_hashes=split_hashes,
-                             train_args_hash=hashlib.sha256(json.dumps({"max_epochs": args.max_epochs, "results_dir": args.results_dir}, sort_keys=True).encode()).hexdigest(),
-                             label_hash=label_hash,
+                             fields_order=list(fields), protocol=protocol,
                              dataset=args.dataset, landmark_tag=tag, encoding=encoding, modality=modality,
                              univariate_scores=scores, univariate_folds=folds,
                              univariate_rows=a0b_rows,
@@ -301,6 +341,11 @@ def main(argv=None):
             (out / "run_config.json").write_text(json.dumps({"dataset": args.dataset, "landmark_tag": tag,
                 "encoding": encoding, "modality": modality, "seed": seed, "val_equals_test": True,
                 "fields": list(fields), "split_dir": str(split_dir.resolve()),
+                "pool_fields": list(fields),
+                "protocol": protocol,
+                "inventory_dir": str(args.inventory) if args.inventory else "",
+                "pool": args.pool if pool is not None else "legacy",
+                "strategy": str(args.strategy) if args.strategy else "",
                 "restricted_anchor": args.anchor_p is not None,
                 "p_anchor": args.anchor_p, "stop_mode": args.stop_mode,
                 "budget_cap": args.budget_cap, "effective_budget": run_budget,

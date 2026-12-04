@@ -1,7 +1,10 @@
 from __future__ import print_function, division
 from cProfile import label
+import json
 import os
 import pdb
+import re
+from pathlib import Path
 from unittest import case
 import pandas as pd
 import pickle
@@ -37,6 +40,29 @@ def _as_clinic_matrix(obj):
     return tensor
 
 
+_CASE_ID_RE = re.compile(r"^(TCGA-[A-Z0-9]{2}-[A-Z0-9]{4})", re.IGNORECASE)
+
+
+def split_id_to_case_id(value):
+    """Map a slide/split ID (e.g. TCGA-B0-4810.svs) to the 12-char case ID."""
+    text = str(value).strip()
+    match = _CASE_ID_RE.match(text)
+    return match.group(1).upper() if match else text
+
+
+def _require_fold_internal_onehot(index, args):
+    """Inventory one-hot banks (R/V and R-only) must be fold-internal."""
+    family = str(index.get("encoding_family") or "")
+    if family not in {"onehot_rv", "onehot_r3"}:
+        return
+    if getattr(args, "onehot_snapshot", None):
+        return
+    raise ValueError(
+        f"inventory {family} bank requires --onehot_snapshot for per-fold fitting; "
+        "refusing to reuse a fold0 encoder across folds"
+    )
+
+
 ALL_MODALITIES = ['rna_clean.csv']
 CLINIC_ONLY_MODALITIES = {
     'mlp_clinic_mean',
@@ -64,6 +90,7 @@ class SurvivalDatasetFactory:
         clinical_file=None,
         modality=None,
         gene_dir=None,
+        fold_internal_binning=False,
         ):
         r"""
         Initialize the factory to store metadata, survival label, and slide_ids for each case id.
@@ -94,6 +121,8 @@ class SurvivalDatasetFactory:
         self.clinical_file = clinical_file
         self.modality = modality
         self.gene_dir = gene_dir
+        self.fold_internal_binning = bool(fold_internal_binning)
+        self.eps = float(eps)
         self.seed = seed
         self.print_info = print_info
         self.train_ids, self.val_ids = (None, None)
@@ -226,13 +255,28 @@ class SurvivalDatasetFactory:
         #---> minor clean-up of the labels
         uncensored_df = self._clean_label_data()
 
-        #---> create discrete labels
-        self._discretize_survival_months(eps, uncensored_df)
-
         #---> get patient info, labels, and metada
         self._get_patient_dict()
-        self._get_label_dict()
-        self._get_patient_data()
+        if self.fold_internal_binning:
+            # New protocol: bins are fitted from this fold's training patients in
+            # return_splits(); nothing here may read the whole-cohort outcome
+            # distribution.  Placeholders keep the dataset factory usable until
+            # the fold is known.
+            self.bins = None
+            self.label_dict = {}
+            self.num_classes = int(self.n_bins) * 2
+            self.patients_df['label'] = np.nan
+            self.label_data['label'] = np.nan
+            self.label_data['disc_label'] = np.nan
+            self.patient_data = {
+                'case_id': self.patients_df['case_id'].values,
+                'label': np.full(len(self.patients_df), np.nan),
+            }
+        else:
+            #---> create discrete labels (legacy: whole-cohort bins)
+            self._discretize_survival_months(eps, uncensored_df)
+            self._get_label_dict()
+            self._get_patient_data()
 
     def _drop_nonpositive_time_labels(self):
         r"""
@@ -358,6 +402,127 @@ class SurvivalDatasetFactory:
         self.patients_df.insert(2, 'label', disc_labels.values.astype(int))
         self.bins = q_bins
 
+    def _fit_fold_bins(self, all_splits, fold, args):
+        """Fit time bins on this fold's training patients (new protocol).
+
+        Only ``train`` rows contribute quantile edges.  The first/last edges use
+        the training min/max, so validation/test times never define a boundary;
+        out-of-support patients keep their survival time and get a missing
+        discrete label (reported in ``bin_support_fold*.json``).
+        """
+        train_ids = sorted(set(
+            split_id_to_case_id(pid)
+            for pid in all_splits['train'].dropna().astype(str).tolist()
+        )) if 'train' in all_splits else []
+        if not train_ids:
+            raise ValueError("fold-internal binning requires a non-empty train split")
+
+        patients = self.patients_df.copy()
+        patients['case_id'] = patients['case_id'].astype(str)
+        if patients['case_id'].duplicated().any():
+            duplicates = sorted(patients.loc[patients['case_id'].duplicated(), 'case_id'].tolist())
+            raise ValueError(f"fold-internal binning has duplicate patient rows: {duplicates[:20]}")
+        missing_train = sorted(set(train_ids) - set(patients['case_id']))
+        if missing_train:
+            raise ValueError(
+                f"fold {fold}: train patients absent from label data: {missing_train[:20]}"
+            )
+        train_patients = patients[patients['case_id'].isin(train_ids)].copy()
+        if len(train_patients) != len(train_ids):
+            raise ValueError(
+                f"fold {fold}: train patient count {len(train_patients)} != unique "
+                f"train IDs {len(train_ids)}"
+            )
+        times = pd.to_numeric(train_patients[self.label_col], errors='coerce')
+        bad_times = train_patients.loc[~np.isfinite(times), 'case_id'].tolist()
+        if bad_times:
+            raise ValueError(
+                f"fold {fold}: non-finite training times for {sorted(bad_times)[:20]}"
+            )
+        censors = pd.to_numeric(train_patients[self.censorship_var], errors='coerce')
+        if (not np.isfinite(censors).all()) or (not censors.isin([0, 1]).all()):
+            bad = train_patients.loc[
+                ~np.isfinite(censors) | ~censors.isin([0, 1]), 'case_id'
+            ].tolist()
+            raise ValueError(
+                f"fold {fold}: invalid training censorship for {sorted(bad)[:20]}"
+            )
+        train_patients[self.label_col] = times
+        if train_patients[self.label_col].nunique() < 2:
+            raise ValueError("fold-internal binning requires variation in training times")
+
+        uncensored = train_patients[censors < 1]
+        if len(uncensored) < self.n_bins:
+            raise ValueError(
+                f"fold {fold}: only {len(uncensored)} uncensored training patients "
+                f"for n_bins={self.n_bins}"
+            )
+        _, q_bins = pd.qcut(
+            uncensored[self.label_col], q=self.n_bins, retbins=True, labels=False
+        )
+        q_bins = np.asarray(q_bins, dtype=float)
+        q_bins[0] = float(train_patients[self.label_col].min()) - self.eps
+        q_bins[-1] = float(train_patients[self.label_col].max()) + self.eps
+        if len(np.unique(q_bins)) != len(q_bins):
+            raise ValueError(
+                f"fold {fold}: training times do not yield {self.n_bins} distinct bins"
+            )
+
+        all_patients = self.patients_df.copy()
+        all_patients['case_id'] = all_patients['case_id'].astype(str)
+        disc = pd.cut(
+            pd.to_numeric(all_patients[self.label_col], errors='coerce'),
+            bins=q_bins, right=False, include_lowest=True, labels=False,
+        )
+        all_patients['label'] = disc.astype(float)
+        self.patients_df['label'] = all_patients['label'].values
+        case_to_bin = dict(zip(all_patients['case_id'], all_patients['label']))
+        self.label_data['label'] = (
+            self.label_data['case_id'].astype(str).map(case_to_bin).astype(float)
+        )
+        self.bins = q_bins
+        self.label_dict = {
+            (i, c): i * 2 + c
+            for i in range(self.n_bins) for c in (0, 1)
+        }
+        self.num_classes = len(self.label_dict)
+        self._get_label_dict()
+        self._get_patient_data()
+        self._cls_ids_prep()
+
+        out_of_support = {}
+        for split_key in ('train', 'val', 'test'):
+            if split_key not in all_splits:
+                continue
+            split_cases = sorted(set(
+                split_id_to_case_id(pid)
+                for pid in all_splits[split_key].dropna().astype(str).tolist()
+            ))
+            out_of_support[split_key] = sorted(
+                case for case in split_cases
+                if case in case_to_bin and pd.isna(case_to_bin[case])
+            )
+        identity = {
+            "fold": int(fold),
+            "label_file": str(self.label_file),
+            "n_bins": int(self.n_bins),
+            "eps": float(self.eps),
+            "boundary_rule": "train_min-eps/train_max+eps; test max not used",
+            "bins": [float(value) for value in q_bins],
+            "train_case_ids": train_ids,
+            "train_patient_n": len(train_patients),
+            "train_uncensored_n": int(len(uncensored)),
+            "out_of_support": out_of_support,
+            "out_of_support_n": {k: len(v) for k, v in out_of_support.items()},
+        }
+        result_dir = Path(args.results_dir)
+        result_dir.mkdir(parents=True, exist_ok=True)
+        (result_dir / f"bin_support_fold{fold}.json").write_text(
+            json.dumps(identity, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        args._fold_bin_identity = identity
+
     def _get_patient_data(self):
         r"""
         Final patient data is just the clinical metadata + label for the patient
@@ -385,6 +550,9 @@ class SurvivalDatasetFactory:
 
         """
 
+        if 'disc_label' in self.label_data:
+            self.label_data['disc_label'] = self.label_data['disc_label'].astype(float)
+            self.label_data.loc[self.label_data['disc_label'] < 0, 'disc_label'] = np.nan
         label_dict = {}
         key_count = 0
         for i in range(len(self.bins)-1):
@@ -394,9 +562,16 @@ class SurvivalDatasetFactory:
 
         for i in self.label_data.index:
             key = self.label_data.loc[i, 'label']
-            self.label_data.at[i, 'disc_label'] = key
+            if pd.isna(key):
+                # Out-of-support patient for this fold (new protocol only):
+                # keep the patient and its survival time, but leave the discrete
+                # label missing instead of filling it from the test max.
+                self.label_data.at[i, 'disc_label'] = np.nan
+                self.label_data.at[i, 'label'] = np.nan
+                continue
+            self.label_data.at[i, 'disc_label'] = int(key)
             censorship = self.label_data.loc[i, self.censorship_var]
-            key = (key, int(censorship))
+            key = (int(key), int(censorship))
             self.label_data.at[i, 'label'] = label_dict[key]
 
         self.num_classes=len(label_dict)
@@ -486,6 +661,197 @@ class SurvivalDatasetFactory:
         _, bins = pd.cut(data[label_col], bins=n_bins)
         return data, bins
 
+    def _validate_inventory_clinic_input(self, args):
+        """Guard direct main/dataset runs that bypass evaluate.py.
+
+        Inventory banks are re-checked against their accepted pool and the
+        actual physical rows; non-field roles/O fields are rejected.  Old
+        banks without inventory provenance remain explicit legacy inputs.
+        """
+        clinic_dir = getattr(args, 'clinic_dir', None)
+        if not clinic_dir:
+            return
+        legacy_flag = bool(getattr(args, 'legacy_bank', False))
+        evaluate_entry = bool(getattr(args, '_evaluate_entry', False))
+        index_path = Path(clinic_dir).parent.parent / "field_index.json"
+        if not index_path.is_file():
+            if evaluate_entry:
+                return
+            if not legacy_flag:
+                raise FileNotFoundError(
+                    f"direct training requires an inventory bank index or explicit "
+                    f"--legacy_bank: {index_path}"
+                )
+            return
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        from discovery.candidate_pool import fields_for_physical_rows, validate_inventory_bank
+        from common.field_policy import enforce_field_policy
+
+        info = validate_inventory_bank(index)
+        if info.get("status") == "inventory_bank":
+            _require_fold_internal_onehot(index, args)
+        if info.get("status") != "inventory_bank" and not legacy_flag and not evaluate_entry:
+            raise ValueError(
+                "legacy bank detected; direct training requires explicit --legacy_bank "
+                "and still enforces field-use roles/categories"
+            )
+        allow_management = bool(getattr(args, 'allow_management_fields', False))
+        mode = "research_diagnostic" if allow_management else "formal"
+        rows = parse_field_idx(getattr(args, 'field_idx', None))
+        onehot_fields = getattr(args, 'onehot_fields', None)
+        if onehot_fields:
+            wanted = [str(field) for field in json.loads(onehot_fields)]
+            if not wanted:
+                raise ValueError("one-hot field list is empty; refusing to recover FULL")
+            enforce_field_policy(wanted, mode=mode, allow_management=allow_management)
+        elif rows is None:
+            enforce_field_policy(
+                [str(field) for field in index.get("fields", [])],
+                mode=mode, allow_management=allow_management,
+            )
+        else:
+            if len(set(rows)) != len(rows):
+                raise ValueError(f"field_idx contains duplicate physical rows: {rows}")
+            selected = fields_for_physical_rows(index, rows)
+            enforce_field_policy(selected, mode=mode, allow_management=allow_management)
+
+    def _prepare_onehot_rows(self, args, all_splits, fold):
+        """Fit one-hot on this split's training patients and transform all splits.
+
+        This is the fold-internal path for inventory one-hot banks: the encoder
+        (vocabulary, rare merge, scaling) never sees validation/test patients.
+        """
+        snapshot_path = getattr(args, 'onehot_snapshot', None)
+        if not snapshot_path:
+            return None
+        from common.paths import PROJECT_ROOT
+        from field_graph.data import load_snapshot
+        from field_graph.prediction import assert_field_identity, fit_onehot_encoder
+        from discovery.inventory_bank import (
+            onehot_r_layout,
+            onehot_r_rows_from_encoder,
+            onehot_rows_from_encoder,
+            onehot_rv_layout,
+        )
+
+        snapshot_path = Path(snapshot_path)
+        if not snapshot_path.is_absolute():
+            snapshot_path = PROJECT_ROOT / snapshot_path
+        if not snapshot_path.is_file():
+            raise FileNotFoundError(f"one-hot snapshot missing: {snapshot_path}")
+
+        clinic_dir = getattr(args, 'clinic_dir', None)
+        if not clinic_dir:
+            raise ValueError("training-side one-hot requires --clinic_dir with a bank field_index")
+        bank_index_path = Path(clinic_dir).parent.parent / "field_index.json"
+        if not bank_index_path.is_file():
+            raise FileNotFoundError(f"one-hot bank field_index missing: {bank_index_path}")
+        bank_index = json.loads(bank_index_path.read_text(encoding="utf-8"))
+        bank_fields = [str(field) for field in bank_index.get("fields", [])]
+        if not bank_fields:
+            raise ValueError(f"one-hot bank has no fields: {bank_index_path}")
+        r_only = str(bank_index.get("encoding_family") or "") == "onehot_r3"
+        if r_only:
+            if str((bank_index.get("column_layout") or {}).get("kind")) != "per_field_r_blocks":
+                raise ValueError("R-only one-hot bank requires column_layout=per_field_r_blocks")
+        elif str(bank_index.get("encoding_family") or "") != "onehot_rv":
+            raise ValueError(
+                f"unsupported one-hot encoding_family: {bank_index.get('encoding_family')!r}"
+            )
+
+        snapshot = load_snapshot(snapshot_path)
+
+        raw_fields = getattr(args, 'onehot_fields', None)
+        snapshot_fields = set(str(field) for field in snapshot.get('fields', {}))
+        field_idx = parse_field_idx(getattr(args, 'field_idx', None))
+        if raw_fields:
+            wanted = {str(field).strip() for field in json.loads(raw_fields) if str(field).strip()}
+            missing = sorted(wanted - set(bank_fields))
+            if missing:
+                raise ValueError(f"one-hot fields absent from bank: {missing}")
+            fields = [field for field in bank_fields if field in wanted]
+        elif field_idx is not None:
+            if len(set(field_idx)) != len(field_idx):
+                raise ValueError(f"field_idx contains duplicate physical rows: {field_idx}")
+            for row in field_idx:
+                if row < 0 or row >= len(bank_fields):
+                    raise ValueError(f"field_idx row out of range: {row}")
+            fields = [bank_fields[row] for row in field_idx]
+        else:
+            fields = list(bank_fields)
+        if not fields:
+            raise ValueError("one-hot field list is empty; refusing to recover FULL")
+        missing_snapshot = sorted(set(fields) - snapshot_fields)
+        if missing_snapshot:
+            raise ValueError(f"one-hot fields absent from snapshot: {missing_snapshot}")
+        train_split_ids = [str(pid) for pid in all_splits['train'].dropna().tolist()] if 'train' in all_splits else []
+        if not train_split_ids:
+            raise ValueError("one-hot fitting requires a non-empty train column in the split file")
+        split_split_ids = []
+        for column in ('train', 'val', 'test'):
+            if column in all_splits:
+                split_split_ids.extend(str(pid) for pid in all_splits[column].dropna().tolist())
+        train_ids = list(dict.fromkeys(split_id_to_case_id(pid) for pid in train_split_ids))
+        split_ids = list(dict.fromkeys(split_id_to_case_id(pid) for pid in split_split_ids))
+        unknown = sorted((set(train_ids) | set(split_ids)) - set(snapshot.get('patients', [])))
+        if unknown:
+            raise ValueError(f"split patients absent from one-hot snapshot: {unknown[:20]}")
+        rare_threshold = int(bank_index.get("rare_threshold", 5))
+        encoder = fit_onehot_encoder(
+            snapshot, train_ids, fields=fields, rare_threshold=rare_threshold,
+            r_only=r_only, r_projection="three_state" if r_only else None,
+        )
+        assert_field_identity(snapshot, encoder, fields=fields)
+        layout = onehot_r_layout(encoder) if r_only else onehot_rv_layout(encoder)
+        rows, gates = (
+            onehot_r_rows_from_encoder(encoder, layout, snapshot, split_ids)
+            if r_only else onehot_rows_from_encoder(encoder, layout, snapshot, split_ids)
+        )
+        encoder_order = [str(block["field"]) for block in encoder["fields"]]
+        if encoder_order != list(fields):
+            # fit_onehot_encoder follows snapshot order; a declared field_idx
+            # order must be reflected in the actual matrix rows and identities.
+            reorder = [encoder_order.index(field) for field in fields]
+            rows = rows[:, reorder, :]
+            gates = gates[:, reorder]
+        args._onehot_feat_dim = int(layout["width"])
+        args._onehot_num_tokens = len(fields)
+        args._onehot_actual_fields = list(fields)
+        args._onehot_encoding_family = "onehot_r3" if r_only else "onehot_rv"
+        args._onehot_has_v = not r_only
+
+        train_case_ids = sorted(set(split_id_to_case_id(pid) for pid in train_split_ids))
+        identity = {
+            "fold": int(fold),
+            "onehot_snapshot": str(snapshot_path),
+            "encoding_family": "onehot_r3" if r_only else "onehot_rv",
+            "r_projection": "three_state" if r_only else "",
+            "has_v_block": not r_only,
+            "fields": list(fields),
+            "n_fields": len(fields),
+            "rare_threshold": int(rare_threshold),
+            "fit_patient_ids": sorted(train_ids),
+            "fit_patient_n": len(train_ids),
+            "train_split_n": len(train_split_ids),
+            "train_case_ids": train_case_ids,
+            "fit_equals_train_case_set": set(train_ids) == set(train_case_ids),
+        }
+        identity_path = Path(args.results_dir) / "onehot_fit_fold{}.json".format(fold)
+        identity_path.parent.mkdir(parents=True, exist_ok=True)
+        identity_path.write_text(
+            json.dumps(identity, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        args._onehot_fit_identity = identity
+        if not identity["fit_equals_train_case_set"]:
+            raise ValueError(
+                "one-hot fit patient set must equal this fold's train case set; "
+                f"see {identity_path}"
+            )
+        return {
+            pid: (rows[index], gates[index])
+            for index, pid in enumerate(split_ids)
+        }
+
     def return_splits(self, args, csv_path, fold):
         r"""
         Create the train and val splits for the fold
@@ -502,7 +868,15 @@ class SurvivalDatasetFactory:
         """
 
         assert csv_path
+        self._validate_inventory_clinic_input(args)
         all_splits = pd.read_csv(csv_path)
+        if self.fold_internal_binning:
+            self._fit_fold_bins(all_splits, fold, args)
+        onehot_rows = self._prepare_onehot_rows(args, all_splits, fold)
+        if onehot_rows is not None:
+            args._onehot_clinic_rows = onehot_rows
+        else:
+            args._onehot_clinic_rows = None
         print("Defining datasets...")
         train_split, scaler = self._get_split_from_df(args, all_splits=all_splits, split_key='train', fold=fold, scaler=None)
         val_split = self._get_split_from_df(args, all_splits=all_splits, split_key='val', fold=fold, scaler=scaler)
@@ -713,6 +1087,7 @@ class SurvivalDatasetFactory:
             omic_names=self.omic_names,
             sample=sample,
             field_idx=parse_field_idx(getattr(args, 'field_idx', None)),
+            clinic_rows=getattr(args, '_onehot_clinic_rows', None),
             )
 
         if split_key == "train":
@@ -758,6 +1133,7 @@ class SurvivalDataset(Dataset):
         omic_names=None,
         sample=True,
         field_idx=None,
+        clinic_rows=None,
         ):
 
         super(SurvivalDataset, self).__init__()
@@ -783,6 +1159,7 @@ class SurvivalDataset(Dataset):
         self.omic_names = omic_names
         self.num_pathways = len(omic_names)
         self.field_idx = field_idx
+        self.clinic_rows = clinic_rows
         self._feature_path_cache = {}
         self.sample = sample
 
@@ -816,14 +1193,14 @@ class SurvivalDataset(Dataset):
 
         if self.modality == "survpgc_f":
             patch_features, mask = self._load_wsi_embs_from_path(self.data_dir, slide_ids)
-            clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
+            clinic_features, clinic_mask = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
             gene_features = self._load_gene_embs_from_path(self.gene_dir, slide_ids)
-            return (patch_features, gene_features, clinic_features, label, event_time, c, clinical_data, mask)
+            return (patch_features, gene_features, clinic_features, label, event_time, c, clinical_data, mask, clinic_mask)
 
         if self.modality == "survpc_f":
             patch_features, mask = self._load_wsi_embs_from_path(self.data_dir, slide_ids)
-            clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
-            return (patch_features, clinic_features, label, event_time, c, clinical_data, mask)
+            clinic_features, clinic_mask = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
+            return (patch_features, clinic_features, label, event_time, c, clinical_data, mask, clinic_mask)
 
         if self.modality == "survpg_f":
             patch_features, mask = self._load_wsi_embs_from_path(self.data_dir, slide_ids)
@@ -831,9 +1208,9 @@ class SurvivalDataset(Dataset):
             return (patch_features, gene_features, label, event_time, c, clinical_data, mask)
 
         if self.modality == "survgc_f":
-            clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
+            clinic_features, clinic_mask = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids)
             gene_features = self._load_gene_embs_from_path(self.gene_dir, slide_ids)
-            return (torch.zeros((1, 1)), clinic_features, gene_features, label, event_time, c, clinical_data)
+            return (torch.zeros((1, 1)), clinic_features, gene_features, label, event_time, c, clinical_data, clinic_mask)
 
         if self.modality == "survp_f":
             patch_features, mask = self._load_wsi_embs_from_path(self.data_dir, slide_ids)
@@ -844,8 +1221,8 @@ class SurvivalDataset(Dataset):
             return (gene_features, label, event_time, c, clinical_data)
 
         if self.modality in CLINIC_ONLY_MODALITIES:
-            clinic_features = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids, case_id=case_id)
-            return (torch.zeros((1,1)), clinic_features, label, event_time, c, clinical_data)
+            clinic_features, clinic_mask = self._load_clinic_embs_from_prompt(self.clinic_dir, slide_ids, case_id=case_id)
+            return (torch.zeros((1,1)), clinic_features, label, event_time, c, clinical_data, clinic_mask)
 
         raise NotImplementedError('Model Type [%s] not implemented.' % self.modality)
 
@@ -949,13 +1326,37 @@ class SurvivalDataset(Dataset):
         """
         if case_id is None:
             case_id = slide_ids[0][0:12]
+        if self.clinic_rows is not None:
+            if case_id not in self.clinic_rows:
+                raise KeyError(f"training-side one-hot rows lack patient {case_id}")
+            matrix, gate = self.clinic_rows[case_id]
+            matrix = torch.as_tensor(matrix, dtype=torch.float32)
+            clinic_mask = torch.ones(matrix.shape[0], dtype=torch.bool)
+            return matrix, clinic_mask
         feature_path = self._resolve_case_feature_path(clinic_dir, case_id)
-        clinic_features = _as_clinic_matrix(torch.load(feature_path, map_location="cpu"))
+        payload = torch.load(feature_path, map_location="cpu")
+        clinic_features = _as_clinic_matrix(payload)
+        clinic_mask = None
+        if isinstance(payload, dict):
+            clinic_mask = payload.get("mask")
+        if clinic_mask is None:
+            # One-hot inventory banks keep the R block present on every row;
+            # missing V is an in-row gate, not a missing clinic token.
+            clinic_mask = torch.ones(clinic_features.shape[0], dtype=torch.bool)
+        else:
+            clinic_mask = torch.as_tensor(clinic_mask).bool().reshape(-1)
+            if clinic_mask.numel() != clinic_features.shape[0]:
+                raise ValueError(
+                    f"clinic mask length {clinic_mask.numel()} != matrix rows "
+                    f"{clinic_features.shape[0]}: {feature_path}"
+                )
         if self.field_idx is not None:
             # 训练时索引(2026-10-13 拍板):bank 行按位号选列,不物化切片文件。
-            clinic_features = clinic_features[list(self.field_idx)]
+            rows = list(self.field_idx)
+            clinic_features = clinic_features[rows]
+            clinic_mask = clinic_mask[rows]
 
-        return clinic_features
+        return clinic_features, clinic_mask
 
     def _resolve_case_feature_path(self, feature_dir, case_id):
         cache_key = str(feature_dir)

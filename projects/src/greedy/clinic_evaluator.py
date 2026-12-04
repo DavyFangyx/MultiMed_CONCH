@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import json
 from pathlib import Path
 
 from common.paths import (
@@ -35,7 +37,7 @@ class ClinicSubsetEvaluator:
         modality: str = "mlp_clinic_flatten",
         seed: int = 0,
         for_test: bool = False,
-        # 统一口径(2026-10-09):全链 max_epochs=12。
+        # MLP/SNN 统一 max_epochs=12；clinic Cox 使用训练目标收敛拟合。
         max_epochs: int | None = 12,
         conch_python: Path | str | None = None,
         analyzer_python: Path | str | None = None,
@@ -48,6 +50,10 @@ class ClinicSubsetEvaluator:
         exp_group: str | None = None,
         label_file: Path | str | None = None,
         results_dir_base: Path | str | None = None,
+        strategy_spec=None,
+        strategy_snapshot: Path | str | None = None,
+        strategy_inventory: Path | str | None = None,
+        strategy_pool: str = "formal",
     ):
         self.dataset = dataset
         self.fields = list(fields)
@@ -58,7 +64,7 @@ class ClinicSubsetEvaluator:
         else:
             self.splits = [splits]
         self.split = self.splits[0] if self.splits else splits
-        bank = Path(field_bank_dir) if field_bank_dir else None
+        bank = Path(field_bank_dir).resolve() if field_bank_dir else None
         if bank is None:
             raise ValueError("ClinicSubsetEvaluator 需要 field_bank_dir，才能确定 encoding 和 landmark_tag")
         self.field_bank_dir = bank
@@ -66,8 +72,14 @@ class ClinicSubsetEvaluator:
         if bank.exists():
             loaded = load_field_bank(bank)
             self.encoding = loaded["encoding"]
+            self.bank_index = loaded["index"]
         else:
             self.encoding = validate_encoding(inferred_encoding or "prompt")
+            self.bank_index = {}
+        self.inventory_onehot = (
+            self.bank_index.get("encoding_family") == "onehot_rv"
+            and bool(self.bank_index.get("snapshot_path"))
+        )
         self.landmark_tag = require_landmark_tag(landmark_tag or inferred_tag)
         self.experiment = experiment if experiment is not None else experiment_from_path(bank)
         self.kind = "univariate" if str(exp_group or "").find("univariate") >= 0 else "greedy"
@@ -88,9 +100,71 @@ class ClinicSubsetEvaluator:
         self.analyzer_dir = analyzer_dir
         self.extra_args = list(extra_args or [])
         self.overwrite_embeddings = bool(overwrite_embeddings)
-        self.split_dir = Path(split_dir) if split_dir is not None else None
-        self.label_file = Path(label_file) if label_file is not None else None
-        self.results_dir_base = Path(results_dir_base) if results_dir_base is not None else None
+        self.split_dir = Path(split_dir).resolve() if split_dir is not None else None
+        self.label_file = Path(label_file).resolve() if label_file is not None else None
+        self.results_dir_base = Path(results_dir_base).resolve() if results_dir_base is not None else None
+        self.strategy_spec = strategy_spec
+        self.strategy_snapshot = Path(strategy_snapshot).resolve() if strategy_snapshot else None
+        self.strategy_inventory = Path(strategy_inventory).resolve() if strategy_inventory else None
+        self.strategy_pool = strategy_pool
+
+    def _strategy_fold_fields(self, subset_fields: list[str], split_dir: Path, k: int) -> dict[int, list[str]]:
+        """Fit the declared strategy separately on each fold's training patients."""
+        if self.strategy_spec is None:
+            return {fold: list(subset_fields) for fold in range(k)}
+        if self.strategy_snapshot is None or self.strategy_inventory is None:
+            raise ValueError("strategy-based evaluation requires snapshot and inventory")
+        from common.field_policy import apply_strategy
+        from common.paths import PROJECT_ROOT
+        from discovery.candidate_pool import compute_field_stats, read_registry, resolve_candidate_pool
+        from field_graph.data import load_snapshot
+
+        spec = self.strategy_spec
+        base_pool_name = "research" if spec.include_management else self.strategy_pool
+        base = resolve_candidate_pool(
+            self.dataset, inventory_dir=self.strategy_inventory, pool=base_pool_name,
+        )
+        snapshot_path = Path(self.strategy_snapshot)
+        if not snapshot_path.is_absolute():
+            snapshot_path = PROJECT_ROOT / snapshot_path
+        snapshot = load_snapshot(snapshot_path)
+        rows = read_registry(self.strategy_inventory, self.dataset)
+        files = sorted(split_dir.glob("splits_*.csv"))[:k]
+        if len(files) != k:
+            raise FileNotFoundError(f"expected {k} split files under {split_dir}, got {len(files)}")
+        fold_fields: dict[int, list[str]] = {}
+        for fold, path in enumerate(files):
+            with path.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows_in_fold = list(csv.DictReader(handle))
+            split_ids: dict[str, list[str]] = {}
+            for column in ("train", "val", "test"):
+                ids = [str(row.get(column, "")).strip() for row in rows_in_fold]
+                ids = [pid for pid in ids if pid]
+                if len(set(ids)) != len(ids):
+                    raise ValueError(f"fold {fold} {column} contains duplicate patients: {path}")
+                split_ids[column] = ids
+            train_ids = split_ids["train"]
+            if not train_ids:
+                raise ValueError(f"fold {fold} has no training patients: {path}")
+            # Validation and test may intentionally coincide in this pipeline;
+            # training must be isolated from both.
+            for left, right in (("train", "val"), ("train", "test")):
+                overlap = set(split_ids[left]) & set(split_ids[right])
+                if overlap:
+                    raise ValueError(
+                        f"fold {fold} {left}/{right} overlap: {sorted(overlap)[:20]}"
+                    )
+            stats = compute_field_stats(snapshot, train_ids, base.fields)
+            result = apply_strategy(spec, rows, stats=stats)
+            allowed = set(result["fields"])
+            fields = [field for field in subset_fields if field in allowed]
+            if not fields:
+                raise ValueError(
+                    f"strategy excludes every selected field in fold {fold}; "
+                    "the subset is not evaluable under this strategy"
+                )
+            fold_fields[fold] = fields
+        return fold_fields
 
     def evaluate(self, subset_idx) -> dict:
         idx = [int(i) for i in list(subset_idx)]
@@ -116,26 +190,64 @@ class ClinicSubsetEvaluator:
             k = len(split_files)
 
         scheme = subset_scheme_name(idx)
-        clinic_dir = subset_embedding_dir(
-            self.dataset,
-            scheme,
-            self.embeddings_root,
-            encoding=self.encoding,
-            landmark_tag=self.landmark_tag,
-            experiment=self.experiment,
-        )
-        materialize_subset_embeddings_with_python(
-            self.conch_python,
-            self.field_bank_dir,
-            idx,
-            clinic_dir,
-            fields=self.fields,
-            overwrite=self.overwrite_embeddings,
-        )
+        if self.modality == "clinic_cox":
+            # Keep the converged linear Cox protocol separate from old
+            # 12-epoch neural Cox result directories.
+            scheme = f"{scheme}__coxconv_l2_0.001"
+        extra_args = list(self.extra_args)
+        if self.strategy_spec is not None:
+            # Per-fold strategy: each fold's allowed fields are fitted on that
+            # fold's training patients; the physical row map changes per fold.
+            scheme = f"{scheme}__strat_{self.strategy_spec.strategy_id}_v{self.strategy_spec.version}"
+            clinic_dir = Path(self.field_bank_dir) / "embeddings" / "pt"
+            subset_fields = [self.fields[i] for i in idx]
+            fold_fields = self._strategy_fold_fields(subset_fields, split_dir, k)
+            if self.inventory_onehot:
+                mapping = {str(fold): fields for fold, fields in fold_fields.items()}
+                extra_args.extend([
+                    "--onehot_snapshot", str(self.strategy_snapshot),
+                    "--onehot_fields_by_fold", json.dumps(mapping, ensure_ascii=False),
+                ])
+            else:
+                from discovery.candidate_pool import physical_rows_for_fields
+
+                mapping = {
+                    str(fold): physical_rows_for_fields(self.bank_index, fields)
+                    for fold, fields in fold_fields.items()
+                }
+                extra_args.extend(["--field_idx_by_fold", json.dumps(mapping, ensure_ascii=False)])
+            if self.strategy_spec.include_management or self.strategy_pool == "research":
+                extra_args.append("--allow_management_fields")
+        elif self.inventory_onehot:
+            # Training-side one-hot: the encoder is fitted per training split
+            # inside Clinic_Analyzer, so no prefit subset matrix is materialized.
+            scheme = f"{scheme}__ohfit"
+            clinic_dir = Path(self.field_bank_dir) / "embeddings" / "pt"
+            subset_fields = [self.fields[i] for i in idx]
+            extra_args.extend([
+                "--onehot_snapshot", str(self.bank_index["snapshot_path"]),
+                "--onehot_fields", json.dumps(subset_fields, ensure_ascii=False),
+            ])
+        else:
+            clinic_dir = subset_embedding_dir(
+                self.dataset,
+                scheme,
+                self.embeddings_root,
+                encoding=self.encoding,
+                landmark_tag=self.landmark_tag,
+                experiment=self.experiment,
+            )
+            materialize_subset_embeddings_with_python(
+                self.conch_python,
+                self.field_bank_dir,
+                idx,
+                clinic_dir,
+                fields=self.fields,
+                overwrite=self.overwrite_embeddings,
+            )
 
         run_tag = scheme
         job_log = self.work_dir / "jobs" / f"{run_tag}.json"
-        extra_args = list(self.extra_args)
         if self.label_file is not None:
             extra_args.extend(["--label_file", str(self.label_file)])
         payload = evaluate_clinic_dir(

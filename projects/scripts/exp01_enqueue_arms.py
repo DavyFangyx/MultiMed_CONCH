@@ -70,6 +70,7 @@ def build_jobs(kind: str, datasets: list[str]) -> list[dict]:
                 landmark_tag="landmark_0",
                 landmark_time=0,
                 greedy_result_json_override=override,
+                identity_tag="auto",
             )
         )
     return jobs

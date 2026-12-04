@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -57,28 +56,17 @@ def enforce_field_policy(fields: list[str], *, allow_management: bool = False) -
     Formal training (default) accepts only D/P.  A research diagnostic run may
     pass ``allow_management=True`` to admit M after explicit declaration.  O is
     always rejected.  Unclassified fields are rejected, never guessed.
-    """
-    from field_graph.data import _AUXILIARY_FIELDS, _classification_candidates, authoritative_categories
 
-    authority = authoritative_categories()
-    categories: dict[str, str] = {}
-    for field in fields:
-        category = next((authority[key] for key in _classification_candidates(field, {}) if key in authority), None)
-        if category is None and field in _AUXILIARY_FIELDS:
-            category = "M"
-        if category is None:
-            raise ValueError(f"field is absent from authoritative classification: {field}")
-        categories[field] = category
-    bad = {
-        field: category for field, category in categories.items()
-        if category not in {"D", "P"} and not (allow_management and category == "M")
-    }
-    if bad:
-        raise ValueError(
-            f"formal training rejects non-D/P fields: {bad}; "
-            "O is always rejected and M requires an explicit research-diagnostic declaration"
-        )
-    return categories
+    The single implementation lives in ``common.field_policy``; this wrapper
+    keeps the existing Clinic_Analyzer call signature.
+    """
+    from common.field_policy import enforce_field_policy as _enforce
+
+    return _enforce(
+        list(fields),
+        mode="research_diagnostic" if allow_management else "formal",
+        allow_management=bool(allow_management),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -134,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--bank_fp",
         default=None,
-        help="Expected bank fingerprint (sha256 of field list, first 16); mismatch fails loudly.",
+        help="Deprecated compatibility flag; ignored. Actual fields/layout are read from field_index.json.",
     )
     return parser
 
@@ -144,32 +132,45 @@ def _bank_index_path(clinic_dir: str) -> Path:
     return Path(clinic_dir).parent.parent / "field_index.json"
 
 
-def _bank_fingerprint(fields: list[str]) -> str:
-    blob = json.dumps(list(fields), ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
-
-
-def resolve_field_indices(clinic_dir, field_template=None, field_greedy=None, field_full=False, field_joint=False, bank_fp=None, allow_management_fields=False):
-    """名单 ∩ bank 字段 → (位号, 保留字段, 指纹);无字段名单 → (None, None, None)。
+def resolve_field_indices(clinic_dir, field_template=None, field_greedy=None, field_full=False, field_joint=False, bank_fp=None, allow_management_fields=False, field_onehot=None):
+    """名单 ∩ bank 字段 → (位号, 保留字段, None);无字段名单 → (None, None, None)。
 
     field_full = 全字段臂(bank 全部字段,不做选择)。
     field_joint = 整段臂(矩阵全行 = 段落 token,不做行切片;bank 字段名单仅作溯源)。
     与 src/manual_pipeline/arm_names.py 的 enqueue 侧实现同语义；实际字段的
-    D/P 检查复用 projects/src/field_graph.data 的权威分类映射。指纹不一致 =
-    明确失败(bank 已重建)。
+    D/P 检查复用 projects/src/field_graph.data 的权威分类映射。
+    ``bank_fp`` 仅为旧调用兼容参数，不参与校验。
     """
     index_path = _bank_index_path(clinic_dir)
     if not index_path.exists():
         raise FileNotFoundError(
             f"cannot confirm the actual model fields: bank field_index missing: {index_path}"
         )
-    bank_fields = [str(f) for f in json.loads(index_path.read_text(encoding="utf-8"))["fields"]]
-    fp = _bank_fingerprint(bank_fields)
-    if bank_fp and bank_fp != fp:
-        raise SystemExit(
-            f"[evaluate] bank 指纹不一致: conf={bank_fp} disk={fp} "
-            f"({index_path})——bank 已重建,请重新 enqueue"
-        )
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    bank_fields = [str(f) for f in index["fields"]]
+    from discovery.candidate_pool import validate_inventory_bank
+
+    bank_info = validate_inventory_bank(index)
+    if bank_info["status"] == "inventory_bank":
+        pool_fields = [str(field) for field in bank_info["pool_fields"]]
+        extra = [field for field in bank_fields if field not in pool_fields]
+        if extra:
+            raise ValueError(f"inventory bank contains fields outside its accepted pool: {extra[:10]}")
+        if not index.get("subset_idx") and bank_fields != pool_fields:
+            raise ValueError(
+                "inventory bank field set is not the accepted pool; rebuild it from the "
+                "accepted inventory (partial banks must be materialized as subsets)"
+            )
+    fp = None
+    if field_onehot:
+        wanted = json.loads(field_onehot) if isinstance(field_onehot, str) else list(field_onehot)
+        wanted_set = {str(field) for field in wanted}
+        missing = sorted(wanted_set - set(bank_fields))
+        if missing:
+            raise ValueError(f"one-hot fields absent from bank: {missing}")
+        wanted = [field for field in bank_fields if field in wanted_set]
+        enforce_field_policy(wanted, allow_management=allow_management_fields)
+        return None, wanted, fp
     if not field_template and not field_greedy and not field_full and not field_joint:
         enforce_field_policy(bank_fields, allow_management=allow_management_fields)
         return None, bank_fields, fp
@@ -192,12 +193,14 @@ def resolve_field_indices(clinic_dir, field_template=None, field_greedy=None, fi
         )
     keep = list(wanted)
     enforce_field_policy(keep, allow_management=allow_management_fields)
-    idx = [bank_fields.index(f) for f in keep]
+    from discovery.inventory_bank import physical_rows
+
+    idx = physical_rows(index, keep)
     return idx, keep, fp
 
 
-def write_field_resolution(results_dir, *, indices, fields, bank_fp, field_template, field_greedy, field_full=False, field_joint=False,
-                           allow_management_fields=False):
+def write_field_resolution(results_dir, *, indices, fields, field_template, field_greedy, field_full=False, field_joint=False,
+                           allow_management_fields=False, field_idx_by_fold=None, onehot_fields_by_fold=None):
     path = Path(results_dir)
     path.mkdir(parents=True, exist_ok=True)
     (path / "field_resolution.json").write_text(
@@ -209,11 +212,12 @@ def write_field_resolution(results_dir, *, indices, fields, bank_fp, field_templ
                     list(fields or []), allow_management=allow_management_fields
                 ) if fields else {},
                 "field_policy": "research_diagnostic_allow_management" if allow_management_fields else "formal_dp_only",
-                "bank_fp": bank_fp,
                 "field_template": field_template,
                 "field_greedy": field_greedy,
                 "field_full": bool(field_full),
                 "field_joint": bool(field_joint),
+                "field_idx_by_fold": json.loads(field_idx_by_fold) if isinstance(field_idx_by_fold, str) else (field_idx_by_fold or {}),
+                "onehot_fields_by_fold": json.loads(onehot_fields_by_fold) if isinstance(onehot_fields_by_fold, str) else (onehot_fields_by_fold or {}),
             },
             ensure_ascii=False,
             indent=2,
@@ -257,7 +261,8 @@ def run_one(
             f"--study={extra_study} does not match clinic_dir study={study}"
         )
 
-    indices, fields, fp = resolve_field_indices(
+    onehot_fields = _option_value(extra_argv, "--onehot_fields")
+    indices, fields, _ = resolve_field_indices(
         clinic_dir,
         field_template=field_template,
         field_greedy=field_greedy,
@@ -265,9 +270,12 @@ def run_one(
         field_joint=field_joint,
         bank_fp=bank_fp,
         allow_management_fields=allow_management_fields,
+        field_onehot=onehot_fields,
     )
     if indices is not None:
         extra_argv.extend(["--field_idx", ",".join(str(i) for i in indices)])
+    if allow_management_fields:
+        extra_argv.append("--allow_management_fields")
 
     argv = extra_argv + [
         "--study", study,
@@ -277,18 +285,20 @@ def run_one(
         "--run_name", run_name,
     ]
     args = _process_args(argv)
+    args._evaluate_entry = True
     args = _prepare_for_experiment(args)
-    if fp is not None:
+    if fields is not None:
         write_field_resolution(
             args.results_dir,
             indices=indices,
             fields=fields,
-            bank_fp=fp,
             field_template=field_template,
             field_greedy=field_greedy,
             field_full=field_full,
             field_joint=field_joint,
             allow_management_fields=allow_management_fields,
+            field_idx_by_fold=_option_value(extra_argv, "--field_idx_by_fold"),
+            onehot_fields_by_fold=_option_value(extra_argv, "--onehot_fields_by_fold"),
         )
     args.dataset_factory = SurvivalDatasetFactory(
         study=args.study,
@@ -305,6 +315,7 @@ def run_one(
         type_of_pathway=args.type_of_path,
         modality=args.modality,
         gene_dir=args.gene_dir,
+        fold_internal_binning=bool(getattr(args, "fixed_final_epoch", False)),
     )
     _write_filter_log(args)
     main(args)

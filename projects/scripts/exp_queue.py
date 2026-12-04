@@ -32,7 +32,7 @@ import os
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -1465,7 +1465,7 @@ def cmd_run(opts) -> int:
                 for fut in as_completed(list(futures), timeout=interval):
                     fut.result()
                     del futures[fut]
-            except TimeoutError:
+            except (TimeoutError, FuturesTimeoutError):
                 pass
         counts = {b: count(root, b) for b in _B}
         print(f"[run] queue={counts['queue']} running={counts['running']} "

@@ -49,6 +49,18 @@ def _process_args(argv=None):
     parser.add_argument('--label_file', type=str, default=None, help='Path to csv with labels')
     parser.add_argument('--omics_dir', type=str, default=None, help='Path to dir with omics csv')
     parser.add_argument('--clinic_dir', type=str, default=None, help='Path to dir with clinical embedding')
+    parser.add_argument('--allow_management_fields', action='store_true',
+                        help='research diagnostic only: allow declared M management fields; O is always rejected')
+    parser.add_argument('--legacy_bank', action='store_true',
+                        help='explicit legacy bank use for direct main/dataset runs')
+    parser.add_argument('--onehot_snapshot', type=str, default=None,
+                        help='inventory snapshot for training-side one-hot fitting (per training split)')
+    parser.add_argument('--onehot_fields', type=str, default=None,
+                        help='JSON list of logical fields for training-side one-hot fitting')
+    parser.add_argument('--field_idx_by_fold', type=str, default=None,
+                        help='JSON mapping fold -> comma-separated physical row indices')
+    parser.add_argument('--onehot_fields_by_fold', type=str, default=None,
+                        help='JSON mapping fold -> logical field list for training-side one-hot')
     parser.add_argument('--field_idx', type=str, default=None,
                         help='Comma-separated column indices selecting bank rows (train-time indexing; absent = use all rows)')
     parser.add_argument('--gene_dir', type=str, default=None, help='Path to dir with gene foundation model embedding')
@@ -119,11 +131,24 @@ def _process_args(argv=None):
     parser.add_argument('--adjust_lr_ratio', type=float, default=0.5, help='HGCN lr decay ratio')
     parser.add_argument('--save_best_from_epoch', type=int, default=10,
                         help='first epoch at which the best val checkpoint may be taken')
+    parser.add_argument('--fixed_final_epoch', action='store_true', default=False,
+                        help='new protocol: train all max_epochs, keep the final epoch checkpoint, '
+                             'and never select/prune by outer val/test C')
+    parser.add_argument('--cox_max_iter', type=int, default=1000,
+                        help='clinic Cox L-BFGS iteration protection (not an epoch count)')
+    parser.add_argument('--cox_grad_tol', type=float, default=1e-6,
+                        help='clinic Cox L-BFGS gradient tolerance')
+    parser.add_argument('--cox_loss_tol', type=float, default=1e-9,
+                        help='clinic Cox objective-change tolerance for reporting/restart policy')
 
     args = parser.parse_args(argv)
     args.train_use_type = [item.strip() for item in args.train_use_type.split(',') if item.strip()]
     if args.modality == 'clinic_cox':
         args.bag_loss = 'cox_surv'
+        # Clinic Cox is a convex linear-risk fit, not a 12-epoch neural arm.
+        # Select the fixed-final/ convergence path even when the caller omits
+        # the explicit neural-protocol flag.
+        args.fixed_final_epoch = True
 
     inferred_paths = infer_standard_paths(
         args.study,

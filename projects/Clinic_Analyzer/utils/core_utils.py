@@ -1,4 +1,5 @@
 from ast import Lambda
+import json
 import numpy as np
 import os
 import pandas as pd
@@ -220,6 +221,10 @@ def _init_model(args, current_fold=None):
         # 数据侧 SurvivalDataset 已按 field_idx 选行(x.shape[1] = 选列数),
         # 模型侧推断自 bank 的 clinic_num_tokens 不覆盖会 token mismatch。
         clinic_num_tokens = len([x for x in str(args.field_idx).split(",") if x.strip()])
+    if getattr(args, "_onehot_num_tokens", None):
+        clinic_num_tokens = int(args._onehot_num_tokens)
+    if getattr(args, "_onehot_feat_dim", None):
+        clinic_feat_dim = int(args._onehot_feat_dim)
     print(f"[clinic] dir={args.clinic_dir} tokens={clinic_num_tokens} feat_dim={clinic_feat_dim}")
 
     if args.modality == 'survpgc_f':
@@ -359,44 +364,50 @@ def _init_loaders(args, train_split, val_split, test_split):
 
     return train_loader, val_loader, test_loader
 
-def _extract_survival_metadata(train_loader, val_loader, test_loader):
+def _extract_survival_metadata(train_loader, val_loader, test_loader, include_val_test=True):
     r"""
-    Extract censorship and survival times from the train and val loader and combine to get numbers for the fold
-    We need to do this for train and val combined because when evaulating survival metrics, the function needs to know the
-    distirbution of censorhsip and survival times for the trainig data
+    Extract censorship and survival times for the survival metric reference.
 
-    Args:
-        - train_loader : Pytorch Dataloader
-        - val_loader : Pytorch Dataloader
-        - test_loader : Pytorch Dataloader
-
-    Returns:
-        - all_survival : np.array
-
+    New fixed-epoch tasks pass ``include_val_test=False`` so the IPCW censoring
+    reference comes from outer-training patients only.  Legacy calls keep the
+    historical train+val+test concatenation.
     """
+    loaders = [train_loader]
+    if include_val_test:
+        loaders.extend([val_loader, test_loader])
 
     all_censorships = np.concatenate(
-        [train_loader.dataset.metadata[train_loader.dataset.censorship_var].to_numpy(),
-        val_loader.dataset.metadata[val_loader.dataset.censorship_var].to_numpy(),
-        test_loader.dataset.metadata[test_loader.dataset.censorship_var].to_numpy()],
+        [loader.dataset.metadata[loader.dataset.censorship_var].to_numpy()
+         for loader in loaders],
         axis=0)
-
     all_event_times = np.concatenate(
-        [train_loader.dataset.metadata[train_loader.dataset.label_col].to_numpy(),
-        val_loader.dataset.metadata[val_loader.dataset.label_col].to_numpy(),
-        test_loader.dataset.metadata[test_loader.dataset.label_col].to_numpy()],
+        [loader.dataset.metadata[loader.dataset.label_col].to_numpy()
+         for loader in loaders],
         axis=0)
 
-    all_survival = Surv.from_arrays(event=(1-all_censorships).astype(bool), time=all_event_times)
-    return all_survival
+    return Surv.from_arrays(event=(1-all_censorships).astype(bool), time=all_event_times)
 
-def _collect_train_survival_risks(args, model, train_loader, loss_fn):
+def _collect_train_survival_risks(args, model, train_loader, loss_fn, strict_metrics=False):
     r"""
     Run the model over the training fold to collect (times, events, risks),
     used as the Breslow baseline cohort for cox_surv test metrics.
+
+    The training loader is shuffled (and may be weighted), so it cannot supply
+    patient IDs in metadata order.  Evaluate the same training dataset with a
+    deterministic sequential loader instead; the normal training loader and its
+    sampling are left unchanged.
     """
+    eval_loader = _get_split_loader(
+        args,
+        train_loader.dataset,
+        training=False,
+        testing=False,
+        batch_size=max(1, int(getattr(args, "batch_size", 1) or 1)),
+        disable_cox_batch_override=True,
+    )
     train_results, _, _, _, _, _, _, _, _ = _summary(
-        args, args.dataset_factory, model, args.modality, train_loader, loss_fn, None
+        args, args.dataset_factory, model, args.modality, eval_loader, loss_fn, None,
+        strict_metrics=strict_metrics,
     )
     patient_ids = list(train_results)
     times = np.array([train_results[i]['time'] for i in patient_ids], dtype=np.float64)
@@ -405,12 +416,14 @@ def _collect_train_survival_risks(args, model, train_loader, loss_fn):
     return times, (1.0 - censorships) > 0.5, risks
 
 def _unpack_data(modality, device, data):
+    clinic_mask = None
     if modality in CLINIC_MODALITIES:
         data_WSI = data[0]
         mask = None
         data_clinic = data[1].to(device)
         data_omics = None
         y_disc, event_time, censor, clinical_data_list = data[2], data[3], data[4], data[5]
+        clinic_mask = data[6].to(device) if data[6] is not None else None
     elif modality == "survpgc_f":
         data_WSI = data[0].to(device)
         data_omics = data[1].to(device)
@@ -420,6 +433,7 @@ def _unpack_data(modality, device, data):
         else:
             mask = data[7].to(device)
         y_disc, event_time, censor, clinical_data_list = data[3], data[4], data[5], data[6]
+        clinic_mask = data[8].to(device)
     elif modality == "survpg_f":
         data_WSI = data[0].to(device)
         data_clinic = None
@@ -438,12 +452,14 @@ def _unpack_data(modality, device, data):
         else:
             mask = data[6].to(device)
         y_disc, event_time, censor, clinical_data_list = data[2], data[3], data[4], data[5]
+        clinic_mask = data[7].to(device)
     elif modality == "survgc_f":
         data_WSI = data[0].to(device)
         data_clinic = data[1].to(device)
         data_omics = data[2].to(device)
         mask = None
         y_disc, event_time, censor, clinical_data_list = data[3], data[4], data[5], data[6]
+        clinic_mask = data[7].to(device)
     elif modality == "survp_f":
         data_WSI = data[0].to(device)
         data_clinic = None
@@ -463,17 +479,18 @@ def _unpack_data(modality, device, data):
         raise ValueError('Unsupported modality:', modality)
 
     y_disc, event_time, censor = y_disc.to(device), event_time.to(device), censor.to(device)
-    return data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic
+    return data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic, clinic_mask
 
 
 def _process_data_and_forward(args, model, modality, device, data):
-    data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic = _unpack_data(modality, device, data)
+    data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic, clinic_mask = _unpack_data(modality, device, data)
 
     if modality == 'survpgc_f' and args.bag_loss == 'nll_surv':
         out = model(
             x_path=data_WSI.to(device),
             x_omic=data_omics.to(device),
             x_clinic=data_clinic.to(device),
+            clinic_mask=clinic_mask,
             return_attn=False,
             bag_loss=args.bag_loss,
         )
@@ -482,6 +499,7 @@ def _process_data_and_forward(args, model, modality, device, data):
             x_path=data_WSI.to(device),
             x_omic=data_omics.to(device),
             x_clinic=data_clinic.to(device),
+            clinic_mask=clinic_mask,
             return_attn=False,
             bag_loss=args.bag_loss,
         )
@@ -489,6 +507,7 @@ def _process_data_and_forward(args, model, modality, device, data):
         out = model(
             x_path=data_WSI.to(device),
             x_clinic=data_clinic.to(device),
+            clinic_mask=clinic_mask,
             return_attn=False,
         )
     elif modality == "survpg_f":
@@ -501,6 +520,7 @@ def _process_data_and_forward(args, model, modality, device, data):
         out = model(
             x_path=data_WSI.to(device),
             x_clinic=data_clinic.to(device),
+            clinic_mask=clinic_mask,
             x_omic=data_omics.to(device),
             return_attn=False,
         )
@@ -518,6 +538,7 @@ def _process_data_and_forward(args, model, modality, device, data):
         out = model(
             x_path=data_WSI.to(device),
             x_clinic=data_clinic.to(device),
+            clinic_mask=clinic_mask,
             return_attn=False,
         )
     else:
@@ -575,7 +596,8 @@ def _update_arrays(all_risk_scores, all_censorships, all_event_times, all_clinic
     all_risk_scores.append(risk)
     all_censorships.append(_tensor_to_numpy_safe(censor, dtype=np.float64))
     all_event_times.append(_tensor_to_numpy_safe(event_time, dtype=np.float64))
-    all_clinical_data.append(clinical_data_list)
+    if clinical_data_list is not None:
+        all_clinical_data.extend(list(clinical_data_list))
     return all_risk_scores, all_censorships, all_event_times, all_clinical_data
 
 
@@ -640,7 +662,7 @@ def _train_loop_survival(args, epoch, model, modality, loader, optimizer, schedu
     return c_index, total_loss
 
 
-def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_scores, all_censorships, all_event_times, all_risk_by_bin_scores, train_survival_risks=None):
+def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_scores, all_censorships, all_event_times, all_risk_by_bin_scores, train_survival_risks=None, metrics_status_path=None, strict_metrics=False, patient_ids=None):
     r"""
     Calculate various survival metrics
 
@@ -676,23 +698,83 @@ def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_s
 
     """
 
+    status = {}
+
+    def note_metric(name, state, reason="", value=None):
+        entry = {"status": state}
+        if reason:
+            entry["reason"] = str(reason)
+        if value is not None:
+            entry["value"] = value
+        status[name] = entry
+
     edges = np.asarray(dataset_factory.bins[1:], dtype=np.float64)  # [q1, q2, q3, tmax+eps]
 
-    #---> delete the nans and corresponding elements from other arrays
-    original_risk_scores = all_risk_scores
-    nan_mask = np.argwhere(np.isnan(original_risk_scores))
-    all_risk_scores = np.delete(all_risk_scores, nan_mask)
-    all_censorships = np.delete(all_censorships, nan_mask)
-    all_event_times = np.delete(all_event_times, nan_mask)
+    all_risk_scores = np.asarray(all_risk_scores, dtype=np.float64)
+    all_censorships = np.asarray(all_censorships, dtype=np.float64)
+    all_event_times = np.asarray(all_event_times, dtype=np.float64)
     if all_risk_by_bin_scores is not None:
-        all_risk_by_bin_scores = np.delete(all_risk_by_bin_scores, nan_mask, axis=0)
+        all_risk_by_bin_scores = np.asarray(all_risk_by_bin_scores, dtype=np.float64)
+
+    if strict_metrics:
+        # New protocol: invalid arrays are a data/protocol failure, never a
+        # silent row drop.  Harrell C and every downstream metric share the
+        # same complete patient set.
+        if not (len(all_risk_scores) == len(all_censorships) == len(all_event_times)):
+            raise ValueError(
+                "metric arrays have different lengths: "
+                f"risk={len(all_risk_scores)} censor={len(all_censorships)} "
+                f"time={len(all_event_times)}"
+            )
+        if all_risk_by_bin_scores is not None and len(all_risk_by_bin_scores) != len(all_risk_scores):
+            raise ValueError(
+                "all_risk_by_bin_scores length "
+                f"{len(all_risk_by_bin_scores)} != risk length {len(all_risk_scores)}"
+            )
+        if patient_ids is not None:
+            ids = [str(pid) for pid in patient_ids]
+            if len(ids) != len(all_risk_scores):
+                raise ValueError(
+                    f"patient_ids length {len(ids)} != risk length {len(all_risk_scores)}"
+                )
+            if any(not pid for pid in ids):
+                raise ValueError("patient_ids contains an empty ID")
+            if len(set(ids)) != len(ids):
+                raise ValueError("patient_ids contains duplicate IDs")
+        if not np.isfinite(all_risk_scores).all():
+            bad = int((~np.isfinite(all_risk_scores)).sum())
+            raise ValueError(f"non-finite risk scores: {bad} row(s)")
+        if not np.isfinite(all_event_times).all():
+            bad = int((~np.isfinite(all_event_times)).sum())
+            raise ValueError(f"non-finite event times: {bad} row(s)")
+        if (all_event_times < 0).any():
+            bad = int((all_event_times < 0).sum())
+            raise ValueError(f"negative event times: {bad} row(s)")
+        if not np.isfinite(all_censorships).all() or not np.isin(all_censorships, (0.0, 1.0)).all():
+            raise ValueError("censorship must be finite 0/1 values")
+    else:
+        #---> legacy: delete NaN risks and corresponding elements
+        original_risk_scores = all_risk_scores
+        nan_mask = np.argwhere(np.isnan(original_risk_scores))
+        all_risk_scores = np.delete(all_risk_scores, nan_mask)
+        all_censorships = np.delete(all_censorships, nan_mask)
+        all_event_times = np.delete(all_event_times, nan_mask)
+        if all_risk_by_bin_scores is not None:
+            all_risk_by_bin_scores = np.delete(all_risk_by_bin_scores, nan_mask, axis=0)
     #<---
 
     try:
         c_index = concordance_index_censored((1-all_censorships).astype(bool), all_event_times, all_risk_scores, tied_tol=1e-08)[0]
+        note_metric("cindex", "ok", value=float(c_index))
     except ValueError as exc:
-        print(f'Warning: c-index unavailable ({exc}); set to 0.')
-        c_index = 0.
+        if strict_metrics:
+            print(f'Warning: c-index unavailable ({exc}); set to NaN.')
+            c_index = float('nan')
+            note_metric("cindex", "not_estimable", reason=exc)
+        else:
+            print(f'Warning: c-index unavailable ({exc}); set to 0.')
+            c_index = 0.
+            note_metric("cindex", "not_estimable_legacy_zero", reason=exc)
     c_index_ipcw, BS, IBS, iauc, iauc_list = 0., 0., 0., 0., 0.
 
     #---> drop negative observed times (data quirk, a few BRCA rows) from the
@@ -718,15 +800,44 @@ def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_s
     try:
         survival_test = Surv.from_arrays(event=(1-all_censorships).astype(bool), time=all_event_times)
     except Exception as exc:
-        print(f"Problem converting survival test datatype, so all metrics 0. ({exc})")
+        if strict_metrics:
+            print(f"Problem converting survival test datatype; non-cindex metrics not estimable. ({exc})")
+            c_index_ipcw = float('nan')
+            BS = np.full(len(IBS_GRID_MONTHS), np.nan)
+            IBS = float('nan')
+            iauc = float('nan')
+            iauc_list = [float('nan')] * len(AUC_LANDMARK_MONTHS)
+            for name in ("cindex_ipcw", "bs", "ibs", "iauc"):
+                note_metric(name, "not_estimable", reason=f"survival_test conversion failed: {exc}")
+            _write_metrics_status(metrics_status_path, status)
+        else:
+            print(f"Problem converting survival test datatype, so all metrics 0. ({exc})")
+        return c_index, c_index_ipcw, BS, IBS, iauc, iauc_list
+
+    if survival_train is None and strict_metrics:
+        c_index_ipcw = float('nan')
+        BS = np.full(len(IBS_GRID_MONTHS), np.nan)
+        IBS = float('nan')
+        iauc = float('nan')
+        iauc_list = [float('nan')] * len(AUC_LANDMARK_MONTHS)
+        for name in ("cindex_ipcw", "bs", "ibs", "iauc"):
+            note_metric(name, "not_applicable",
+                        reason="survival_train is None (train-risk collection only)")
+        _write_metrics_status(metrics_status_path, status)
         return c_index, c_index_ipcw, BS, IBS, iauc, iauc_list
 
     # cindex2 (cindex_ipcw)
     try:
         c_index_ipcw = concordance_index_ipcw(survival_train, survival_test, estimate=all_risk_scores)[0]
+        note_metric("cindex_ipcw", "ok", value=float(c_index_ipcw))
     except Exception as exc:
         print(f'An error occured while computing c-index ipcw: {exc}')
-        c_index_ipcw = 0.
+        if strict_metrics:
+            c_index_ipcw = float('nan')
+            note_metric("cindex_ipcw", "not_estimable", reason=exc)
+        else:
+            c_index_ipcw = 0.
+            note_metric("cindex_ipcw", "not_estimable_legacy_zero", reason=exc)
 
     if survival_train is None:
         return c_index, c_index_ipcw, BS, IBS, iauc, iauc_list
@@ -744,6 +855,15 @@ def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_s
         estimate_landmarks = 1.0 - breslow_survival(train_times, train_events, train_risks, all_risk_scores, np.asarray(AUC_LANDMARK_MONTHS, dtype=np.float64))
 
     if estimate_grid is None:
+        if strict_metrics:
+            BS = np.full(len(IBS_GRID_MONTHS), np.nan)
+            IBS = float('nan')
+            iauc = float('nan')
+            iauc_list = [float('nan')] * len(AUC_LANDMARK_MONTHS)
+            for name in ("bs", "ibs", "iauc"):
+                note_metric(name, "not_estimable",
+                            reason="no survival estimate grid (model output does not support IBS/AUC)")
+            _write_metrics_status(metrics_status_path, status)
         return c_index, c_index_ipcw, BS, IBS, iauc, iauc_list
 
     test_min = float(all_event_times.min())
@@ -755,13 +875,32 @@ def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_s
             _, BS = brier_score(survival_train, survival_test, estimate=estimate_grid, times=IBS_GRID_MONTHS)
             IBS = compute_ibs(survival_train, survival_test, estimate_grid, IBS_GRID_MONTHS)
             if not np.isfinite(IBS):
-                IBS = float('nan')
+                note_metric("ibs", "not_estimable", reason="compute_ibs returned non-finite")
+            else:
+                note_metric("ibs", "ok", value=float(IBS))
+            note_metric("bs", "ok")
         except Exception as exc:
             print(f'An error occured while computing BS/IBS: {exc}')
-            BS = 0.
-            IBS = float('nan')
+            if strict_metrics:
+                BS = np.full(len(IBS_GRID_MONTHS), np.nan)
+                IBS = float('nan')
+                note_metric("bs", "not_estimable", reason=exc)
+                note_metric("ibs", "not_estimable", reason=exc)
+            else:
+                BS = 0.
+                IBS = float('nan')
+                note_metric("bs", "not_estimable_legacy_zero", reason=exc)
+                note_metric("ibs", "not_estimable_legacy_zero", reason=exc)
     else:
-        BS, IBS = 0., float('nan')
+        if strict_metrics:
+            BS = np.full(len(IBS_GRID_MONTHS), np.nan)
+            IBS = float('nan')
+            note_metric("bs", "not_estimable",
+                        reason="test follow-up does not cover the IBS grid [1..60]")
+            note_metric("ibs", "not_estimable",
+                        reason="test follow-up does not cover the IBS grid [1..60]")
+        else:
+            BS, IBS = 0., float('nan')
 
     # landmark AUCs (risk direction: 1 - S)
     available_landmarks = []
@@ -785,11 +924,20 @@ def _calculate_metrics(args, loader, dataset_factory, survival_train, all_risk_s
                 iauc_list[AUC_LANDMARK_MONTHS.index(landmark)] = value
             finite = [value for value in iauc_list if np.isfinite(value)]
             iauc = float(np.mean(finite)) if finite else float('nan')
+            if np.isfinite(iauc):
+                note_metric("iauc", "ok", value=float(iauc))
+            else:
+                note_metric("iauc", "not_estimable", reason="no finite landmark AUC")
         except Exception as exc:
             print(f'An error occured while computing iauc: {exc}')
             iauc = float('nan')
             iauc_list = [float('nan')] * len(AUC_LANDMARK_MONTHS)
+            note_metric("iauc", "not_estimable", reason=exc)
+    else:
+        note_metric("iauc", "not_estimable",
+                    reason="no landmark covered or insufficient events")
 
+    _write_metrics_status(metrics_status_path, status)
     return c_index, c_index_ipcw, BS, IBS, iauc, iauc_list
 
 def _dump_metrics_input(path, payload):
@@ -807,30 +955,51 @@ def _dump_metrics_input(path, payload):
         print(f"Warning: could not save metric-input dump {path}: {exc}")
 
 
-def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_train=None, train_survival_risks=None, metrics_input_path=None):
+def _write_metrics_status(path, status):
+    if not path:
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(status, ensure_ascii=False, indent=2,
+                                  allow_nan=True, default=float) + "\n",
+                      encoding="utf-8")
+
+
+def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_train=None, train_survival_risks=None, metrics_input_path=None, metrics_status_path=None, strict_metrics=False):
     device=torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.eval()
 
     total_loss = 0.
+    loss_not_estimable = False
+    loss_reason = ""
     all_risk_scores = []
     all_risk_by_bin_scores = []
     all_censorships = []
     all_event_times = []
     all_clinical_data = []
     all_logits = []
-    all_slide_ids = []
+    all_patient_ids = []
 
-    slide_ids = loader.dataset.metadata['slide_id']
-    count = 0
+    metadata = loader.dataset.metadata
+    id_column = "case_id" if "case_id" in metadata.columns else "slide_id"
+    slide_ids = metadata[id_column]
+    sampler = getattr(loader, "sampler", None)
+    if sampler is not None and "Sequential" not in type(sampler).__name__:
+        raise ValueError(
+            "_summary requires a sequential evaluation loader for patient-id alignment; "
+            f"got {type(sampler).__name__}"
+        )
+    patient_offset = 0
     with torch.no_grad():
         for data in loader:
-            data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic = _unpack_data(modality, device, data)
+            data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic, clinic_mask = _unpack_data(modality, device, data)
 
             if modality == "survpgc_f" and args.bag_loss == 'nll_surv':
                 h = model(
                     x_path=data_WSI.to(device),
                     x_omic=data_omics.to(device),
                     x_clinic=data_clinic.to(device),
+                    clinic_mask=clinic_mask,
                     return_attn=args.return_attn,
                     bag_loss=args.bag_loss,
                 )
@@ -839,6 +1008,7 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                     x_path=data_WSI.to(device),
                     x_omic=data_omics.to(device),
                     x_clinic=data_clinic.to(device),
+                    clinic_mask=clinic_mask,
                     return_attn=args.return_attn,
                     bag_loss=args.bag_loss,
                 )
@@ -846,6 +1016,7 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                 h = model(
                     x_path=data_WSI.to(device),
                     x_clinic=data_clinic.to(device),
+                    clinic_mask=clinic_mask,
                     return_attn=args.return_attn,
                 )
             elif modality == "survpg_f":
@@ -858,6 +1029,7 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                 h = model(
                     x_path=data_WSI.to(device),
                     x_clinic=data_clinic.to(device),
+                    clinic_mask=clinic_mask,
                     x_omic=data_omics.to(device),
                     return_attn=args.return_attn,
                 )
@@ -872,10 +1044,12 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                     return_attn=args.return_attn,
                 )
             elif modality in CLINIC_MODALITIES:
+                clinic_kwargs = {"clinic_mask": clinic_mask} if clinic_mask is not None else {}
                 h = model(
                     x_path=data_WSI.to(device),
                     x_clinic=data_clinic.to(device),
                     return_attn=args.return_attn,
+                    **clinic_kwargs,
                 )
             else:
                 raise ValueError('Unsupported modality:', modality)
@@ -883,16 +1057,37 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
             if len(h.shape) == 1:
                 h = h.unsqueeze(0)
 
-            if args.bag_loss == 'nll_surv':
-                loss = loss_fn(h=h, y=y_disc, t=event_time, c=censor)
-            elif args.bag_loss == 'nll_diff_surv':
-                loss = loss_fn(input1=tensor1, input2=tensor2, h=h, y=y_disc, t=event_time, c=censor)
+            if args.bag_loss in ('nll_surv', 'nll_diff_surv'):
+                y_tensor = torch.as_tensor(y_disc)
+                y_float = y_tensor.float()
+                # pandas may encode a missing discrete label as the int64
+                # sentinel; a negative label is never a valid bin.
+                if not torch.isfinite(y_float).all() or bool((y_float < 0).any()):
+                    # Out-of-support evaluation patients keep their time/event/risk
+                    # and enter C/IPCW; the discrete NLL is undefined for the full
+                    # evaluated cohort, so report it missing rather than averaging
+                    # a subset.
+                    loss_not_estimable = True
+                    loss_reason = (
+                        "discrete label is undefined for at least one evaluation "
+                        "patient (test time outside the fold's training bins); "
+                        "NLL/loss is not estimable on the full evaluated cohort"
+                    )
+                    loss_value = float('nan')
+                elif loss_not_estimable:
+                    loss_value = float('nan')
+                else:
+                    if args.bag_loss == 'nll_surv':
+                        loss = loss_fn(h=h, y=y_disc, t=event_time, c=censor)
+                    else:
+                        loss = loss_fn(input1=tensor1, input2=tensor2, h=h,
+                                       y=y_disc, t=event_time, c=censor)
+                    loss_value = loss.item()
             elif args.bag_loss == 'cox_surv':
                 loss = loss_fn(h=h, t=event_time, c=censor)
+                loss_value = loss.item()
             else:
                 raise ValueError('Unsupported loss function:', args.bag_loss)
-
-            loss_value = loss.item()
             risk, risk_by_bin = _calculate_risk(h, args.bag_loss)
             if risk_by_bin is not None:
                 all_risk_by_bin_scores.append(risk_by_bin)
@@ -904,10 +1099,24 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                 total_loss += loss_value * event_time.shape[0]
             else:
                 total_loss += loss_value
-            all_slide_ids.append(slide_ids.values[count])
-            count += 1
+            batch_n = int(event_time.reshape(-1).shape[0])
+            batch_ids = [str(value) for value in slide_ids.values[patient_offset:patient_offset + batch_n]]
+            if len(batch_ids) != batch_n:
+                raise ValueError(
+                    "_summary evaluated more patients than the sequential metadata supports: "
+                    f"offset={patient_offset}, batch={batch_n}, metadata={len(slide_ids)}"
+                )
+            all_patient_ids.extend(batch_ids)
+            patient_offset += batch_n
 
-    total_loss /= len(loader.dataset)
+    if patient_offset != len(slide_ids):
+        raise ValueError(
+            "_summary requires each dataset patient exactly once in metadata order: "
+            f"evaluated={patient_offset}, metadata={len(slide_ids)}"
+        )
+    if len(set(all_patient_ids)) != len(all_patient_ids):
+        raise ValueError("_summary produced duplicate patient IDs; refusing to overwrite patients")
+    total_loss = float('nan') if loss_not_estimable else total_loss / len(loader.dataset)
     all_risk_scores = np.concatenate(all_risk_scores, axis=0)
     all_risk_by_bin_scores = np.concatenate(all_risk_by_bin_scores, axis=0) if len(all_risk_by_bin_scores) > 0 else None
     all_censorships = np.concatenate(all_censorships, axis=0)
@@ -915,9 +1124,10 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
     all_logits = np.concatenate(all_logits, axis=0)
 
     patient_results = {}
-    for i in range(len(all_slide_ids)):
-        slide_id = slide_ids.values[i]
-        case_id = slide_id[:12]
+    for i, patient_id in enumerate(all_patient_ids):
+        case_id = str(patient_id)
+        if id_column == "slide_id":
+            case_id = case_id[:12]
         patient_results[case_id] = {}
         patient_results[case_id]["time"] = all_event_times[i]
         patient_results[case_id]["risk"] = all_risk_scores[i]
@@ -925,9 +1135,28 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
         patient_results[case_id]["clinical"] = all_clinical_data[i]
         patient_results[case_id]["logits"] = all_logits[i]
 
+    metric_kwargs = {}
+    if metrics_status_path is not None:
+        metric_kwargs["metrics_status_path"] = metrics_status_path
+    if strict_metrics:
+        metric_kwargs["strict_metrics"] = True
+        metric_kwargs["patient_ids"] = list(all_patient_ids)
     c_index, c_index2, BS, IBS, iauc, iauc_list = _calculate_metrics(
-        args, loader, dataset_factory, survival_train, all_risk_scores, all_censorships, all_event_times, all_risk_by_bin_scores, train_survival_risks
+        args, loader, dataset_factory, survival_train, all_risk_scores, all_censorships,
+        all_event_times, all_risk_by_bin_scores, train_survival_risks,
+        **metric_kwargs,
     )
+    if loss_not_estimable and metrics_status_path is not None:
+        status_path = Path(metrics_status_path)
+        try:
+            metric_status = json.loads(status_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            metric_status = {}
+        metric_status["loss"] = {"status": "not_estimable", "reason": loss_reason}
+        status_path.write_text(
+            json.dumps(metric_status, ensure_ascii=False, indent=2, allow_nan=True) + "\n",
+            encoding="utf-8",
+        )
     if metrics_input_path is not None:
         # raw (row-level, pre-filter) inputs of _calculate_metrics + the exact
         # metrics it returned; the offline script re-applies the same filters.
@@ -937,6 +1166,21 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                 "modality": modality,
                 "bag_loss": args.bag_loss,
                 "split_key": getattr(loader.dataset, "split_key", None),
+                "metric_protocol": "strict_v1" if strict_metrics else "legacy_v0",
+                "strict_metrics": bool(strict_metrics),
+                "loss_status": "not_estimable" if loss_not_estimable else "ok",
+                "loss_reason": loss_reason,
+                "loss_value": float(total_loss),
+                "censoring_reference_scope": ("train_only" if strict_metrics
+                                              else "legacy_train_val_test"),
+                "censoring_reference_n": (None if survival_train is None
+                                          else int(len(survival_train["time"]))),
+                "metrics_status_path": None if metrics_status_path is None else str(metrics_status_path),
+                "patient_ids": (
+                    list(all_patient_ids)
+                    if len(all_patient_ids) == len(all_risk_scores) else None
+                ),
+                "patient_ids_available": int(len(all_patient_ids) == len(all_risk_scores)),
                 "edges": np.asarray(dataset_factory.bins[1:], dtype=np.float64),
                 "all_risk_scores": all_risk_scores,
                 "all_censorships": all_censorships,
@@ -947,7 +1191,7 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                 ),
                 "survival_train_time": None if survival_train is None else np.asarray(survival_train["time"], dtype=np.float64),
                 "survival_train_event": None if survival_train is None else np.asarray(survival_train["event"], dtype=bool),
-                "slide_ids": [slide_ids.values[i] for i in range(len(all_slide_ids))],
+                "slide_ids": list(all_patient_ids),
                 "metrics": {
                     "cindex": float(c_index),
                     "cindex_ipcw": float(c_index2),
@@ -959,6 +1203,139 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
             },
         )
     return patient_results, c_index, c_index2, BS, IBS, iauc, iauc_list, total_loss, []
+
+
+def _fit_clinic_cox_converged(args, model, train_loader, loss_fn, fold):
+    """Fit the linear clinic Cox risk head to its training objective.
+
+    MLP/SNN keep the epoch protocol.  The clinic Cox branch has a convex
+    Breslow partial-likelihood objective, so a deterministic L-BFGS fit is
+    used instead of twelve RAdam updates.  The checkpoint and downstream
+    prediction path remain the ordinary torch module path.
+    """
+    dataset = train_loader.dataset
+    if len(dataset) == 0:
+        raise ValueError("clinic Cox training dataset is empty")
+    original_device = next(model.parameters()).device
+    device = torch.device("cpu")
+    eval_loader = _get_split_loader(
+        args, dataset, training=False, testing=False,
+        batch_size=max(1, len(dataset)), disable_cox_batch_override=True,
+    )
+    batch = next(iter(eval_loader))
+    data_WSI, mask, y_disc, event_time, censor, data_omics, clinical_data_list, data_clinic, clinic_mask = \
+        _unpack_data(args.modality, device, batch)
+    x_clinic = data_clinic.to(device=device, dtype=torch.float64)
+    if clinic_mask is not None:
+        clinic_mask = clinic_mask.to(device=device).bool()
+    times = event_time.to(device=device, dtype=torch.float64).reshape(-1)
+    censors = censor.to(device=device, dtype=torch.float64).reshape(-1)
+    if len(times) != len(dataset) or times.numel() == 0:
+        raise ValueError(
+            f"clinic Cox fit received {times.numel()} patients for dataset size {len(dataset)}"
+        )
+    n_events = int((censors == 0).sum().item())
+    if n_events == 0:
+        raise ValueError("clinic Cox fit has no training events")
+
+    # Deterministic zero initialization and float64 optimization.
+    for parameter in model.parameters():
+        parameter.data.zero_()
+    model = model.to(device=device).double()
+
+    raw_max_iter = getattr(args, "cox_max_iter", 1000)
+    if isinstance(raw_max_iter, bool) or not isinstance(raw_max_iter, (int, np.integer)):
+        raise ValueError("cox_max_iter must be a positive integer")
+    max_iter = int(raw_max_iter)
+    if max_iter <= 0:
+        raise ValueError("cox_max_iter must be a positive integer")
+    l2 = float(getattr(args, "reg", 0.001) or 0.0)
+    grad_tol = float(getattr(args, "cox_grad_tol", 1e-6))
+    loss_tol = float(getattr(args, "cox_loss_tol", 1e-9))
+    if not np.isfinite(l2) or l2 < 0:
+        raise ValueError("clinic Cox lambda must be finite and non-negative")
+    if not np.isfinite(grad_tol) or grad_tol <= 0:
+        raise ValueError("clinic Cox gradient tolerance must be finite and positive")
+    if not np.isfinite(loss_tol) or loss_tol <= 0:
+        raise ValueError("clinic Cox objective-change tolerance must be finite and positive")
+
+    def closure():
+        model.zero_grad(set_to_none=True)
+        h = model(x_clinic=x_clinic, clinic_mask=clinic_mask).reshape(-1)
+        data_loss = loss_fn(h=h, t=times, c=censors)
+        penalty = 0.5 * l2 * sum(parameter.pow(2).sum() for parameter in model.parameters())
+        total = data_loss + penalty
+        total.backward()
+        return total
+
+    loss_initial = float(closure().detach().cpu())
+    iterations = 0
+    restarts = 0
+    loss_final = loss_initial
+    grad_max = float("inf")
+    while True:
+        remaining = max_iter - iterations
+        if remaining <= 0:
+            break
+        optimizer = torch.optim.LBFGS(
+            model.parameters(),
+            lr=1.0,
+            max_iter=remaining,
+            tolerance_grad=0.0,
+            tolerance_change=0.0,
+            history_size=50,
+            line_search_fn="strong_wolfe",
+        )
+        optimizer.step(closure)
+        loss_final = float(closure().detach().cpu())
+        state = optimizer.state.get(next(model.parameters()), {}) or {}
+        iterations += int(state.get("n_iter", 0))
+        grad_max = max(
+            (float(parameter.grad.detach().abs().max().cpu())
+             for parameter in model.parameters() if parameter.grad is not None),
+            default=0.0,
+        )
+        if np.isfinite(grad_max) and grad_max <= grad_tol:
+            break
+        if iterations >= max_iter or restarts >= 5:
+            break
+        restarts += 1
+    converged = bool(iterations > 0 and np.isfinite(grad_max) and grad_max <= grad_tol)
+    report = {
+        "modality": "clinic_cox",
+        "fold": int(fold),
+        "solver": "LBFGS",
+        "dtype": "float64",
+        "lambda": l2,
+        "max_iter": max_iter,
+        "iterations": iterations,
+        "restarts": restarts,
+        "gradient_max": grad_max,
+        "gradient_tolerance": grad_tol,
+        "objective_change_tolerance": loss_tol,
+        "loss_initial": loss_initial,
+        "loss_final": loss_final,
+        "converged": converged,
+        "n_train": int(times.numel()),
+        "n_events": n_events,
+    }
+    model.float().to(original_device)
+    report_path = Path(args.results_dir) / f"cox_fit_fold{int(fold)}.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(
+        "Cox L-BFGS fit: loss {:.6f} -> {:.6f}, iter={}, grad_max={:.3e}, "
+        "converged={}".format(loss_initial, loss_final, iterations, grad_max, converged)
+    )
+    if not converged:
+        raise RuntimeError(
+            "clinic Cox fit did not reach the gradient tolerance after "
+            f"{iterations} iterations (grad_max={grad_max:.3e}, report={report_path}); "
+            "refusing to save a normal checkpoint or score this fold"
+        )
+    return report
 
 
 def _get_lr_scheduler(args, optimizer, dataloader):
@@ -991,7 +1368,62 @@ def _get_lr_scheduler(args, optimizer, dataloader):
 
 
 def _step(cur, args, loss_fn, model, optimizer, scheduler, train_loader, val_loader, test_loader):
-    all_survival = _extract_survival_metadata(train_loader, val_loader, test_loader)
+    fixed_final_epoch = bool(getattr(args, "fixed_final_epoch", False))
+    all_survival = _extract_survival_metadata(
+        train_loader, val_loader, test_loader,
+        include_val_test=not fixed_final_epoch,
+    )
+    if fixed_final_epoch:
+        ckpt_path = os.path.join(args.results_dir, "s_{}_checkpoint.pt".format(cur))
+        if args.modality == "clinic_cox" and args.bag_loss == "cox_surv":
+            _fit_clinic_cox_converged(args, model, train_loader, loss_fn, cur)
+        else:
+            for epoch in range(args.max_epochs):
+                _train_loop_survival(args, epoch, model, args.modality, train_loader,
+                                     optimizer, scheduler, loss_fn)
+            print('Fixed final epoch checkpoint saved: epoch {}'.format(args.max_epochs - 1))
+        _save_model_checkpoint(model, ckpt_path, args)
+
+        # All reported val/test metrics and patient predictions come from this
+        # one checkpoint.  No val/test C is read before this point.
+        model = _load_model_checkpoint(model, ckpt_path, args)
+        train_survival_risks = None
+        if args.bag_loss == 'cox_surv':
+            print('Collecting train risks for the cox Breslow baseline')
+            train_survival_risks = _collect_train_survival_risks(
+                args, model, train_loader, loss_fn, strict_metrics=True)
+        results_dict_val, val_cindex, val_cindex_ipcw, val_BS, val_IBS, val_iauc, val_iauc_list, val_loss, _ = _summary(
+            args, args.dataset_factory, model, args.modality, val_loader, loss_fn,
+            all_survival, train_survival_risks,
+            metrics_status_path=os.path.join(
+                args.results_dir, 'val_fold{}_metrics_status.json'.format(cur)),
+            strict_metrics=True,
+        )
+        final_df = pd.DataFrame([{
+            'val_cindex': val_cindex,
+            'val_cindex_ipcw': val_cindex_ipcw,
+            'val_IBS': val_IBS,
+            'val_iauc': val_iauc,
+            'val_iauc_list': val_iauc_list,
+            "val_loss": val_loss,
+            'val_BS': val_BS,
+        }])
+        final_df.to_csv(os.path.join(args.results_dir, 'val_result_fold{}.csv'.format(cur)))
+        _save_pkl(os.path.join(args.results_dir, 'split_{}_results_val.pkl'.format(cur)),
+                  results_dict_val)
+
+        print('Start testing')
+        results_dict, test_cindex, test_cindex_ipcw, test_BS, test_IBS, test_iauc, test_iauc_list, total_loss, attn_matrix = _summary(
+            args, args.dataset_factory, model, args.modality, test_loader, loss_fn,
+            all_survival, train_survival_risks,
+            metrics_input_path=os.path.join(args.results_dir, 'fold{}_metrics_input.pkl'.format(cur)),
+            metrics_status_path=os.path.join(
+                args.results_dir, 'test_fold{}_metrics_status.json'.format(cur)),
+            strict_metrics=True,
+        )
+        print('Final test c-index: {:.4f}'.format(test_cindex))
+        return results_dict, (test_cindex, test_cindex_ipcw, test_BS, test_IBS, test_iauc, test_iauc_list, total_loss), attn_matrix
+
     val_cindex_max = 0
     best_start_epoch = getattr(args, "save_best_from_epoch", 10)
 

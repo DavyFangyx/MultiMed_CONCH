@@ -750,32 +750,36 @@ def _tss_categories(snapshot: Mapping[str, Any], ids: Sequence[str]) -> list[str
 
 
 def validate_field_use(snapshot: Mapping[str, Any], fields: Sequence[str], *,
-                       mode: str, allow_management: bool = False) -> None:
-    """Inspect the fields actually entering a model, not only the config."""
+                       mode: str, allow_management: bool = False,
+                       classification: Mapping[str, Mapping[str, str]] | None = None) -> None:
+    """Inspect the fields actually entering a model against the authority table.
+
+    The snapshot's declared categories are evidence, not authority: every
+    actual field path is re-resolved from the GDC classification table and a
+    disagreement fails.  Roles (alignment/audit/time-anchor) are checked too,
+    so a mis-declared outcome or identifier cannot pass a formal guard.
+    """
+    from common.field_policy import load_classification, resolve_field_usage, validate_field_usage
+
+    records = classification if classification is not None else load_classification()[0]
     field_info = snapshot.get("fields", {}) if isinstance(snapshot.get("fields"), Mapping) else {}
-    categories: dict[str, str] = {}
+    node_paths = [str(_field_of_node(field)) for field in fields]
+    usage: dict[str, dict[str, Any]] = {}
     for field in fields:
         key = _field_of_node(field)
         info = field_info.get(key, {}) if isinstance(field_info, Mapping) else {}
-        category = str(info.get("category", "")).upper()
-        if not category:
-            node = snapshot.get("nodes", {}).get(key, {})
-            category = str(node.get("category", "")).upper()
-        categories[key] = category
-    if mode == "formal":
-        bad = {field: category for field, category in categories.items() if category not in {"D", "P"}}
-        if bad:
-            raise ValueError(f"formal training received non-D/P fields: {bad}")
-        return
-    if mode == "research_diagnostic":
-        bad = {field: category for field, category in categories.items() if category not in {"D", "P", "M"}}
-        if bad:
-            raise ValueError(f"research diagnostic received O/unclassified fields: {bad}")
-        management = {field: category for field, category in categories.items() if category == "M"}
-        if management and not allow_management:
-            raise ValueError(f"research diagnostic received M fields without explicit declaration: {sorted(management)}")
-        return
-    raise ValueError(f"unknown field-use mode: {mode!r}")
+        declared = str(info.get("category", "")).upper()
+        resolved = resolve_field_usage(key, records, all_paths=node_paths)
+        authoritative = str(resolved.get("category", "")).upper()
+        if not authoritative:
+            raise ValueError(f"field is absent from authoritative classification: {key}")
+        if declared and declared != authoritative:
+            raise ValueError(
+                f"declared category for {key} disagrees with authoritative table: "
+                f"{declared} vs {authoritative}"
+            )
+        usage[key] = resolved
+    validate_field_usage(usage, mode=mode, allow_management=allow_management)
 
 
 def fit_three_arm(snapshot: Mapping[str, Any], structures: Any, config: ThreeArmConfig | Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -1074,18 +1078,29 @@ def encoding_manifest(snapshot: Mapping[str, Any], *, fields: Sequence[str] | No
 
 
 def encode_snapshot_features(snapshot: Mapping[str, Any], checkpoint: str | None = None,
-                             batch_size: int = 64, fields: Sequence[str] | None = None) -> dict[str, Any]:
-    """Encode R and observed V with the existing CONCH checkpoint on CPU."""
+                             batch_size: int = 64, fields: Sequence[str] | None = None,
+                             *, r_only: bool = False,
+                             r_projection: str | None = None) -> dict[str, Any]:
+    """Encode R and observed V with the existing CONCH checkpoint on CPU.
+
+    With ``r_only=True`` this returns only the R prompt view.  The optional
+    ``r_projection='three_state'`` projects raw R tokens to
+    observed/placeholder/missing; V is never encoded, so a V slot cannot leak
+    into the R-only comparison.
+    """
     import copy
     import hashlib
     import json
     from pathlib import Path
     from .data import require_preflight
     from common.fields import unique_join
+    from common.field_policy import r_three_state_token
     from discovery.field_bank import _lazy_import_conch, load_field_bank_template
     from discovery.converters import convert_value
     from common.paths import DEFAULT_CKPT
 
+    if r_projection not in (None, "three_state"):
+        raise ValueError(f"unsupported R projection: {r_projection!r}")
     require_preflight(dict(snapshot))
     if snapshot.get("synthetic"):
         raise ValueError("real CONCH preparation requires a real project snapshot")
@@ -1099,6 +1114,15 @@ def encode_snapshot_features(snapshot: Mapping[str, Any], checkpoint: str | None
         raise ValueError(f"requested encoding fields absent from snapshot: {missing_fields}")
     for field, node in snapshot["nodes"].items():
         if field not in selected:
+            continue
+        if r_only:
+            state_map = (
+                {pid: r_three_state_token(state) for pid, state in node["R"].items()}
+                if r_projection == "three_state" else dict(node["R"])
+            )
+            prompts[field + ":R"] = {pid: f"The record status of {field} is {state}."
+                                      for pid, state in state_map.items()}
+            template_sources[field] = "r_only_projection"
             continue
         prompts[field + ":R"] = {pid: f"The record status of {field} is {state}."
                                   for pid, state in node["R"].items()}
@@ -1150,6 +1174,8 @@ def encode_snapshot_features(snapshot: Mapping[str, Any], checkpoint: str | None
         "n_sentences": len(sentences),
         "template_sources": template_sources,
         "generated_templates": generated_templates,
+        "r_only": bool(r_only),
+        "r_projection": r_projection or "",
     }
     return result
 
@@ -1162,16 +1188,25 @@ def _field_value_for_onehot(value: Any) -> Any:
 
 def fit_onehot_encoder(snapshot: Mapping[str, Any], train_ids: Sequence[str], *,
                        fields: Sequence[str] | None = None,
-                       rare_threshold: int = 5) -> dict[str, Any]:
+                       rare_threshold: int = 5,
+                       r_only: bool = False,
+                       r_projection: str | None = None) -> dict[str, Any]:
     """Fit field-identity one-hot/numeric encoding on training patients only.
 
     R and V are encoded separately.  R categories preserve the original
     placeholder token and the distinct ``missing`` token.  V categories and
     numeric scaling are fitted only on ``train_ids``; test-only categories are
     mapped to ``__OTHER__`` during transform without extending the vocabulary.
+
+    ``r_only=True`` fits only the R block and, with
+    ``r_projection='three_state'``, uses the explicit observed/placeholder/
+    missing projection.  No V columns or V gate are created.
     """
     from common.types import to_numeric
+    from common.field_policy import r_three_state_token
 
+    if r_projection not in (None, "three_state"):
+        raise ValueError(f"unsupported R projection: {r_projection!r}")
     patients = [str(pid) for pid in snapshot.get("patients", [])]
     train = [str(pid) for pid in train_ids]
     unknown = sorted(set(train) - set(patients))
@@ -1184,11 +1219,23 @@ def fit_onehot_encoder(snapshot: Mapping[str, Any], train_ids: Sequence[str], *,
         if selected is not None and field not in selected:
             continue
         r_values = [str(node["R"][pid]) for pid in train]
+        if r_only and r_projection == "three_state":
+            r_values = [r_three_state_token(value) for value in r_values]
         r_categories = sorted(set(r_values))
         if "__OTHER__" not in r_categories:
             r_categories.append("__OTHER__")
         r_map = {category: index for index, category in enumerate(r_categories)}
-        pairs = [(pid, _field_value_for_onehot(node["V"][pid])) for pid in train if pid in node["V"]]
+        block: dict[str, Any] = {
+            "field": field,
+            "r_categories": r_categories,
+            "r_map": r_map,
+            "v_type": "none",
+        }
+        if r_only:
+            block["r_projection"] = r_projection or "raw"
+            pairs = []
+        else:
+            pairs = [(pid, _field_value_for_onehot(node["V"][pid])) for pid in train if pid in node["V"]]
         numeric_values: list[float] = []
         all_numeric = bool(pairs)
         for _, value in pairs:
@@ -1197,12 +1244,6 @@ def fit_onehot_encoder(snapshot: Mapping[str, Any], train_ids: Sequence[str], *,
                 all_numeric = False
                 break
             numeric_values.append(float(number))
-        block: dict[str, Any] = {
-            "field": field,
-            "r_categories": r_categories,
-            "r_map": r_map,
-            "v_type": "none",
-        }
         if all_numeric and numeric_values:
             block["v_type"] = "continuous"
             block["v_stats"] = {
@@ -1235,6 +1276,8 @@ def fit_onehot_encoder(snapshot: Mapping[str, Any], train_ids: Sequence[str], *,
         blocks.append(block)
     return {
         "encoding": "field_identity_onehot",
+        "r_only": bool(r_only),
+        "r_projection": r_projection or "",
         "fields": blocks,
         "columns": columns,
         "n_columns": len(columns),
@@ -1251,16 +1294,21 @@ def transform_onehot(encoder: Mapping[str, Any], snapshot: Mapping[str, Any],
 
     ids = [str(pid) for pid in patient_ids]
     matrix = np.zeros((len(ids), int(encoder["n_columns"])), dtype=np.float32)
+    from common.field_policy import r_three_state_token
+
     for block in encoder["fields"]:
         field = block["field"]
         node = snapshot["nodes"][field]
         r_map = block["r_map"]
         r_offset = int(block["r_offset"])
         other_r = r_map["__OTHER__"]
+        projection = str(block.get("r_projection") or "")
         for row, pid in enumerate(ids):
             r_category = str(node["R"][pid])
+            if projection == "three_state":
+                r_category = r_three_state_token(r_category)
             matrix[row, r_offset + r_map.get(r_category, other_r)] = 1.0
-            if pid not in node["V"]:
+            if encoder.get("r_only") or pid not in node["V"]:
                 continue
             value = _field_value_for_onehot(node["V"][pid])
             if block["v_type"] == "continuous":

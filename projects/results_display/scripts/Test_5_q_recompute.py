@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import ast
 import csv
+import json
 import math
 import os
 import pickle
@@ -62,6 +63,7 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterable, Sequence
 
 import numpy as np
@@ -770,6 +772,65 @@ def metrics_from_dump(dump: dict) -> dict:
             time=np.asarray(dump["survival_train_time"], dtype=np.float64),
         )
     train_survival_risks = dump.get("train_survival_risks")
+    train_risks = (None if train_survival_risks is None
+                   else tuple(train_survival_risks))
+
+    if dump.get("strict_metrics") or dump.get("metric_protocol") == "strict_v1":
+        # New protocol: reuse the online strict metric implementation rather
+        # than the legacy mirror, so no NaN/negative row is silently dropped
+        # and every not-estimable metric keeps its reason.
+        from utils.core_utils import _calculate_metrics
+
+        edges = np.asarray(dump["edges"], dtype=np.float64)
+        status_file = tempfile.NamedTemporaryFile(
+            prefix="q_metric_status_", suffix=".json", delete=False
+        )
+        status_path = Path(status_file.name)
+        status_file.close()
+        try:
+            c_index, cindex_ipcw, BS, IBS, iauc, iauc_list = _calculate_metrics(
+                SimpleNamespace(),
+                None,
+                SimpleNamespace(bins=np.concatenate(([0.0], edges))),
+                cohort_surv,
+                dump["all_risk_scores"],
+                dump["all_censorships"],
+                dump["all_event_times"],
+                dump.get("all_risk_by_bin_scores"),
+                train_risks,
+                metrics_status_path=str(status_path),
+                strict_metrics=True,
+                patient_ids=dump.get("patient_ids"),
+            )
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+        finally:
+            status_path.unlink(missing_ok=True)
+        times = np.asarray(dump["all_event_times"], dtype=np.float64)
+        censorships = np.asarray(dump["all_censorships"], dtype=np.float64)
+        events = (1.0 - censorships) > 0.5
+        n_events = {
+            int(landmark): int((events & (times <= landmark)).sum())
+            for landmark in AUC_LANDMARK_MONTHS
+        }
+        auc_by_landmark = {}
+        if isinstance(iauc_list, (list, tuple, np.ndarray)) and len(iauc_list) == len(AUC_LANDMARK_MONTHS):
+            for landmark, value in zip(AUC_LANDMARK_MONTHS, iauc_list):
+                auc_by_landmark[int(landmark)] = float(value)
+        return {
+            "cindex": float(c_index),
+            "cindex_ipcw": float(cindex_ipcw),
+            "bs": BS,
+            "ibs": IBS,
+            "iauc": iauc,
+            "iauc_list": list(iauc_list) if isinstance(iauc_list, (list, tuple, np.ndarray)) else iauc_list,
+            "auc24": auc_by_landmark.get(24, float("nan")),
+            "auc60": auc_by_landmark.get(60, float("nan")),
+            "n_events_24": n_events.get(24, 0),
+            "n_events_60": n_events.get(60, 0),
+            "metric_protocol": "strict_v1",
+            "metric_status": status,
+        }
+
     return fold_q_metrics(
         np.asarray(dump["edges"], dtype=np.float64),
         cohort_surv,
@@ -777,7 +838,7 @@ def metrics_from_dump(dump: dict) -> dict:
         dump["all_censorships"],
         dump["all_risk_scores"],
         risk_by_bin=dump.get("all_risk_by_bin_scores"),
-        train_survival_risks=None if train_survival_risks is None else tuple(train_survival_risks),
+        train_survival_risks=train_risks,
     )
 
 

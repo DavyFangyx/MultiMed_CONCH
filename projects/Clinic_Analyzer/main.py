@@ -2,6 +2,7 @@
 import torch
 
 #----> general imports
+import json
 import pandas as pd
 import os
 from timeit import default_timer as timer
@@ -77,8 +78,48 @@ def _write_filter_log(args):
                     f.write(f"{row}\n")
 
 
+def _validate_fold_mappings(args, folds):
+    """Reject missing/empty per-fold mappings before any dataset is built."""
+    maps = {}
+    for name in ("field_idx_by_fold", "onehot_fields_by_fold"):
+        raw = getattr(args, name, None)
+        if not raw:
+            maps[name] = None
+            continue
+        mapping = json.loads(raw)
+        if not isinstance(mapping, dict):
+            raise ValueError(f"--{name} must be a JSON object")
+        missing = [str(fold) for fold in folds if str(fold) not in mapping]
+        if missing:
+            raise ValueError(f"--{name} missing folds: {missing}")
+        for fold, value in mapping.items():
+            if value is None:
+                raise ValueError(f"--{name} fold {fold} has no field list")
+            if name == "field_idx_by_fold":
+                rows = value.split(",") if isinstance(value, str) else value
+                if not isinstance(rows, list) or not rows:
+                    raise ValueError(f"--{name} fold {fold} is empty")
+                try:
+                    ints = [int(item) for item in rows if str(item).strip()]
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"--{name} fold {fold} has non-integer rows: {value!r}") from exc
+                if len(ints) != len(rows) or not ints:
+                    raise ValueError(f"--{name} fold {fold} is empty or invalid: {value!r}")
+                if len(set(ints)) != len(ints):
+                    raise ValueError(f"--{name} fold {fold} has duplicate rows: {value!r}")
+            else:
+                fields = value if isinstance(value, list) else json.loads(value)
+                if not isinstance(fields, list) or not fields:
+                    raise ValueError(f"--{name} fold {fold} is empty")
+                if any(not str(field).strip() for field in fields):
+                    raise ValueError(f"--{name} fold {fold} has an empty field id")
+        maps[name] = mapping
+    return maps
+
+
 def main(args):
     folds = _get_start_end(args)
+    fold_maps = _validate_fold_mappings(args, folds)
 
     all_test_cindex = []
     all_test_cindex_ipcw = []
@@ -89,6 +130,12 @@ def main(args):
     all_test_loss = []
 
     for i in folds:
+        if fold_maps["field_idx_by_fold"] is not None:
+            value = fold_maps["field_idx_by_fold"][str(i)]
+            args.field_idx = ",".join(str(item) for item in value) if isinstance(value, list) else value
+        if fold_maps["onehot_fields_by_fold"] is not None:
+            value = fold_maps["onehot_fields_by_fold"][str(i)]
+            args.onehot_fields = json.dumps(value) if isinstance(value, list) else value
         datasets = args.dataset_factory.return_splits(
             args,
             csv_path='{}/splits_{}.csv'.format(args.split_dir, i),
@@ -154,6 +201,7 @@ if __name__ == "__main__":
         type_of_pathway=args.type_of_path,
         modality=args.modality,
         gene_dir=args.gene_dir,
+        fold_internal_binning=bool(getattr(args, "fixed_final_epoch", False)),
     )
     _write_filter_log(args)
     main(args)

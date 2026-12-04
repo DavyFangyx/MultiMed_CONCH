@@ -46,9 +46,11 @@ def subset_embedding_dir(
     return root / "greedy" / encoding / tag / "subsets" / scheme / "embeddings" / "pt"
 
 
-def _as_matrix(obj):
+def _as_payload(obj):
     import torch
 
+    mask = None
+    v_mask = None
     if isinstance(obj, dict):
         if "matrix" in obj:
             tensor = obj["matrix"]
@@ -56,6 +58,8 @@ def _as_matrix(obj):
             tensor = obj["features"]
         else:
             tensor = next(v for v in obj.values() if hasattr(v, "dim"))
+        mask = obj.get("mask")
+        v_mask = obj.get("v_mask")
     else:
         tensor = obj
     tensor = tensor.detach().cpu().float() if hasattr(tensor, "detach") else tensor
@@ -63,7 +67,15 @@ def _as_matrix(obj):
         tensor = tensor.unsqueeze(0)
     if tensor.dim() != 2:
         raise ValueError(f"unsupported field-bank tensor shape: {tuple(tensor.shape)}")
-    return tensor
+    if mask is not None:
+        mask = torch.as_tensor(mask).detach().cpu().bool().reshape(-1)
+    if v_mask is not None:
+        v_mask = torch.as_tensor(v_mask).detach().cpu().bool().reshape(-1)
+    return tensor, mask, v_mask
+
+
+def _as_matrix(obj):
+    return _as_payload(obj)[0]
 
 
 def materialize_subset_embeddings(
@@ -95,31 +107,48 @@ def materialize_subset_embeddings(
     if not idx:
         raise ValueError("cannot materialize an empty subset")
 
+    index_path = bank / "field_index.json"
+    source_index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
+    source_fields = [str(field) for field in (source_index.get("fields") or [])]
+    tokens_per_field = 1
+    if source_index:
+        try:
+            tokens_per_field = max(
+                int(source_index.get("rows_per_field") or source_index.get("tokens_per_field") or 1),
+                1,
+            )
+        except (TypeError, ValueError):
+            tokens_per_field = 1
+
     out_pt_dir = Path(out_pt_dir)
     out_pt_dir.mkdir(parents=True, exist_ok=True)
     existing = list(out_pt_dir.glob("*.pt"))
+    meta_path = out_pt_dir.parent / "fields.json"
+    scheme_index_path = out_pt_dir.parent.parent / "field_index.json"
     if existing and not overwrite and len(existing) == len(paths):
-        return {
-            "clinic_dir": str(out_pt_dir),
-            "n_patients": len(existing),
-            "n_fields": len(idx),
-            "skipped": True,
-        }
-
-    tokens_per_field = 1
-    index_path = bank / "field_index.json"
-    if index_path.exists():
         try:
-            payload = json.loads(index_path.read_text(encoding="utf-8"))
-            tokens_per_field = max(int((payload or {}).get("tokens_per_field") or 1), 1)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            tokens_per_field = 1
+            old_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            old_meta = {}
+        if (
+            old_meta.get("subset_idx") == idx
+            and old_meta.get("source_field_index") == str(index_path)
+            and old_meta.get("source_fields") == source_fields
+            and scheme_index_path.exists()
+        ):
+            return {
+                "clinic_dir": str(out_pt_dir),
+                "n_patients": len(existing),
+                "n_fields": len(idx),
+                "skipped": True,
+            }
 
     n_saved = 0
     feat_dim = None
     for src in paths:
-        matrix = _as_matrix(torch.load(src, map_location="cpu"))
+        matrix, mask, v_mask = _as_payload(torch.load(src, map_location="cpu"))
         rows = []
+        selected_rows: list[int] = []
         for field_idx in idx:
             start = int(field_idx) * tokens_per_field
             stop = start + tokens_per_field
@@ -129,21 +158,61 @@ def materialize_subset_embeddings(
                     f"and tokens_per_field={tokens_per_field}"
                 )
             rows.append(matrix[start:stop])
+            selected_rows.extend(range(start, stop))
         sliced = rows[0] if len(rows) == 1 else torch.cat(rows, dim=0)
         feat_dim = int(sliced.shape[1])
-        torch.save(sliced.contiguous(), out_pt_dir / src.name)
+        payload = {"matrix": sliced.contiguous()}
+        if mask is not None:
+            if mask.shape[0] != matrix.shape[0]:
+                raise ValueError(f"bank mask length disagrees with matrix rows: {src}")
+            payload["mask"] = mask[torch.as_tensor(selected_rows, dtype=torch.long)].contiguous()
+        if v_mask is not None:
+            n_source_fields = len(source_index.get("fields") or [])
+            if n_source_fields and v_mask.shape[0] != n_source_fields:
+                raise ValueError(f"bank v_mask length disagrees with logical fields: {src}")
+            payload["v_mask"] = v_mask[torch.as_tensor(idx, dtype=torch.long)].contiguous()
+        torch.save(payload if len(payload) > 1 else sliced.contiguous(), out_pt_dir / src.name)
         n_saved += 1
 
+    bank_fields = [str(field) for field in (fields if fields is not None else source_index.get("fields") or [])]
+    subset_fields = [bank_fields[i] for i in idx] if bank_fields else [str(i) for i in idx]
     meta = {
         "subset_idx": idx,
-        "fields": [fields[i] for i in idx] if fields else idx,
+        "fields": subset_fields,
         "n_patients": n_saved,
         "n_fields": len(idx),
         "feat_dim": feat_dim,
         "source_field_bank": str(src_dir),
+        "source_field_index": str(index_path),
+        "source_fields": source_fields,
+        "tokens_per_field": tokens_per_field,
     }
     with open(out_pt_dir.parent / "fields.json", "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    subset_index = dict(source_index)
+    subset_index.update({
+        "fields": subset_fields,
+        "n_fields": len(idx),
+        "rows_per_field": tokens_per_field,
+        "n_rows": len(idx) * tokens_per_field,
+        "subset_idx": idx,
+        "source_field_index": str(index_path),
+        "source_fields": source_fields,
+        "source_field_bank": str(src_dir),
+    })
+    if (source_index.get("row_layout") or {}).get("kind") == "field_channel_rows":
+        from discovery.inventory_bank import prompt_rv_layout
+
+        subset_index["row_layout"] = prompt_rv_layout(subset_fields)
+        subset_index.pop("column_layout", None)
+    elif (source_index.get("column_layout") or {}).get("kind") == "per_field_blocks":
+        layout = json.loads(json.dumps(source_index["column_layout"]))
+        layout["fields"] = {field: layout["fields"][field] for field in subset_fields}
+        subset_index["column_layout"] = layout
+        subset_index.pop("row_layout", None)
+    with open(scheme_index_path, "w", encoding="utf-8") as f:
+        json.dump(subset_index, f, ensure_ascii=False, indent=2)
         f.write("\n")
     return {"clinic_dir": str(out_pt_dir), "skipped": False, **meta}
 

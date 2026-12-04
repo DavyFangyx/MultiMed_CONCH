@@ -388,6 +388,37 @@ def dataset_field_bank_dir(
     return dataset_outputs_root(dataset_name, experiment) / "field_bank" / encoding / tag
 
 
+def dataset_inventory_field_bank_dir(
+    dataset_name: str,
+    encoding: str = "prompt",
+    policy_version: str = "field-pool-inventory-2026-12-02-rstate",
+    pool: str = "research",
+    landmark_tag: str | None = None,
+    bank_version: str = "rv2",
+    fit_tag: str = "nofit",
+) -> Path:
+    """Versioned bank root for the inventory-driven R/V encoding protocol.
+
+    The path records the encoding protocol/bank format, accepted inventory
+    policy, pool and the fitting context, so a fold-specific one-hot bank can
+    never overwrite another fit.
+    """
+    encoding_value = validate_encoding(encoding)
+    tag = require_landmark_tag(landmark_tag)
+    pool_value = str(pool or "").strip().lower()
+    if pool_value not in {"formal", "research"}:
+        raise ValueError(f"unsupported inventory pool: {pool!r}")
+    version_value = str(bank_version or "").strip()
+    fit_value = str(fit_tag or "").strip()
+    if not version_value or not fit_value:
+        raise ValueError("bank_version and fit_tag must be non-empty")
+    return (
+        PROJECT_ROOT / "outputs" / dataset_name / "field_bank"
+        / f"{encoding_value}_inventory" / str(policy_version) / version_value
+        / pool_value / fit_value / tag
+    )
+
+
 def dataset_greedy_dir(
     dataset_name: str,
     encoding: str = "prompt",

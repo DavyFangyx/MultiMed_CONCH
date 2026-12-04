@@ -10,7 +10,8 @@ def _extract_clinic_tensor(kwargs, expect_tokens=None, expect_dim=None):
         x = kwargs.get("data_clinic")
     if x is None:
         raise KeyError("Expected `x_clinic` or `data_clinic` in kwargs.")
-    x = x.float()
+    if not torch.is_floating_point(x):
+        x = x.float()
     if x.dim() == 1:
         x = x.unsqueeze(0).unsqueeze(0)
     elif x.dim() == 2:
@@ -22,6 +23,31 @@ def _extract_clinic_tensor(kwargs, expect_tokens=None, expect_dim=None):
     if expect_dim is not None and x.shape[2] != expect_dim:
         raise ValueError(f"clinic feat_dim mismatch: got {x.shape[2]}, expect {expect_dim}")
     return x
+
+
+def _extract_clinic_mask(kwargs, x):
+    mask = kwargs.get("clinic_mask")
+    if mask is None:
+        return None
+    mask = torch.as_tensor(mask).bool()
+    if mask.dim() == 1:
+        mask = mask.unsqueeze(0)
+    if mask.shape != (x.shape[0], x.shape[1]):
+        raise ValueError(
+            f"clinic mask shape mismatch: got {tuple(mask.shape)}, "
+            f"expect {(x.shape[0], x.shape[1])}"
+        )
+    return mask.to(x.device)
+
+
+def _masked_pool(h, mask, pooling):
+    if mask is None:
+        return h.mean(dim=1) if pooling == "mean" else h.reshape(h.shape[0], -1)
+    masked = h * mask.unsqueeze(-1).to(h.dtype)
+    if pooling == "mean":
+        denominator = mask.sum(dim=1, keepdim=True).clamp(min=1).to(h.dtype)
+        return masked.sum(dim=1) / denominator
+    return masked.reshape(h.shape[0], -1)
 
 
 class MLPClinic(nn.Module):
@@ -58,8 +84,9 @@ class MLPClinic(nn.Module):
             expect_tokens=self.clinic_num_tokens,
             expect_dim=self.input_dim,
         )
+        clinic_mask = _extract_clinic_mask(kwargs, x)
         h = self.token_net(x)
-        pooled = h.mean(dim=1) if self.pooling == "mean" else h.reshape(h.shape[0], -1)
+        pooled = _masked_pool(h, clinic_mask, self.pooling)
         logits = self.classifier(pooled)
         return (pooled, logits) if return_feats else logits
 
@@ -103,8 +130,9 @@ class SNNClinic(nn.Module):
             expect_tokens=self.clinic_num_tokens,
             expect_dim=self.input_dim,
         )
+        clinic_mask = _extract_clinic_mask(kwargs, x)
         h = self.encoder(x)
-        pooled = h.mean(dim=1) if self.pooling == "mean" else h.reshape(h.shape[0], -1)
+        pooled = _masked_pool(h, clinic_mask, self.pooling)
         logits = self.classifier(pooled)
         return (pooled, logits) if return_feats else logits
 
@@ -122,6 +150,9 @@ class CoxClinic(nn.Module):
             expect_tokens=self.clinic_num_tokens,
             expect_dim=self.input_dim,
         )
+        clinic_mask = _extract_clinic_mask(kwargs, x)
+        if clinic_mask is not None:
+            x = x * clinic_mask.unsqueeze(-1).to(x.dtype)
         return self.risk_head(x.reshape(x.shape[0], -1))
 
 

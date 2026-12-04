@@ -68,6 +68,7 @@ class SurvPC_F(nn.Module):
 
         wsi = kwargs['x_path']
         x_clinic = kwargs['x_clinic']
+        clinic_mask = kwargs.get("clinic_mask")
         mask = None
         return_attn = kwargs["return_attn"]
 
@@ -76,6 +77,19 @@ class SurvPC_F(nn.Module):
 
         # ---> project clinic to smaller dimension (same as pathway dimension)
         clinic_embed = self.clinic_projection_net(x_clinic)
+        if clinic_mask is not None:
+            clinic_mask = clinic_mask.to(x_clinic.device).bool()
+            if clinic_mask.shape != (x_clinic.shape[0], x_clinic.shape[1]):
+                raise ValueError(
+                    f"clinic mask shape mismatch: {tuple(clinic_mask.shape)} vs "
+                    f"{tuple(x_clinic.shape[:2])}"
+                )
+            clinic_embed = clinic_embed * clinic_mask.unsqueeze(-1).to(clinic_embed.dtype)
+            mask = torch.cat([
+                clinic_mask,
+                torch.ones((x_clinic.shape[0], wsi_embed.shape[1]),
+                           dtype=torch.bool, device=x_clinic.device),
+            ], dim=1)
 
         tokens = torch.cat([clinic_embed, wsi_embed], dim=1)
         # tokens = tokens.unsqueeze(0)
@@ -94,7 +108,13 @@ class SurvPC_F(nn.Module):
         # ---> aggregate
         # modality specific mean
         paths_postSA_embed = mm_embed[:, :self.num_clinic, :]
-        paths_postSA_embed = torch.mean(paths_postSA_embed, dim=1)
+        if clinic_mask is not None:
+            denominator = clinic_mask.sum(dim=1, keepdim=True).clamp(min=1).to(paths_postSA_embed.dtype)
+            paths_postSA_embed = (
+                paths_postSA_embed * clinic_mask.unsqueeze(-1).to(paths_postSA_embed.dtype)
+            ).sum(dim=1) / denominator
+        else:
+            paths_postSA_embed = torch.mean(paths_postSA_embed, dim=1)
 
         wsi_postSA_embed = mm_embed[:, self.num_clinic:, :]
         wsi_postSA_embed = torch.mean(wsi_postSA_embed, dim=1)
