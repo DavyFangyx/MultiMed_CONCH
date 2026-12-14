@@ -1,6 +1,6 @@
 """Liu2018 Table 3 OS/PFI endpoint audit.
 
-Spec: z_notes/temp/OS_PFI实现与Liu2018表3核对说明.md
+Spec: z_notes/protocol0_cohort_selection/OS_PFI实现与Liu2018表3核对说明.md
 Reads local Biotab txt files and raw GDC clinical JSON only; recomputes OS and
 PFI per patient per source, compares aggregate counts with the paper's Table 3,
 and writes four audit artifacts to the isolated out_root:
@@ -1671,7 +1671,7 @@ def build_run_config(
 
     return {
         "rules_version": RULES_VERSION,
-        "purpose": "Liu2018 Table 3 OS/PFI audit (spec: z_notes/temp/OS_PFI实现与Liu2018表3核对说明.md)",
+        "purpose": "Liu2018 Table 3 OS/PFI audit (spec: z_notes/protocol0_cohort_selection/OS_PFI实现与Liu2018表3核对说明.md)",
         "scope": {
             "datasets": [dataset_short(n) for n in dataset_names],
             "excluded_from_all": ["MMRF", "CPTAC"],

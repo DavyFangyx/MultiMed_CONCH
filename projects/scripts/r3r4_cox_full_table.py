@@ -160,25 +160,38 @@ def main() -> int:
     parser.add_argument("--stats", type=Path, default=None)
     parser.add_argument("--table-dir", type=Path, default=None)
     parser.add_argument("--view", choices=("full", "r_only"), default="full")
+    parser.add_argument("--model", default="clinic_cox",
+                        help="single-field model to summarize (default clinic_cox)")
     args = parser.parse_args()
 
     jobs_path = args.jobs or (args.out / "jobs/train_jobs.csv")
     stats_path = args.stats or (args.out / "stats/field_stats.csv")
-    table_dir = args.table_dir or (args.out / ("cox_full_summary" if args.view == "full" else "cox_r_only_summary"))
+    if args.model == "clinic_cox":
+        model_tag = "cox"
+    elif "mlp" in args.model:
+        model_tag = "mlp"
+    elif "snn" in args.model:
+        model_tag = "snn"
+    else:
+        model_tag = args.model
+    table_dir = args.table_dir or (
+        args.out / (f"{model_tag}_full_summary" if args.view == "full"
+                     else f"{model_tag}_r_only_summary"))
     jobs = pd.read_csv(jobs_path)
     stats = pd.read_csv(stats_path)
     stats_by = {(str(r["dataset"]), str(r["field"])): r for _, r in stats.iterrows()}
-    cox = jobs[(jobs["model"] == "clinic_cox") & (jobs["view"] == args.view)].copy()
+    selected = jobs[(jobs["model"] == args.model) & (jobs["view"] == args.view)].copy()
     if args.datasets:
         wanted = {item.strip() for item in args.datasets.split(",") if item.strip()}
-        cox = cox[cox["dataset"].isin(wanted)]
+        selected = selected[selected["dataset"].isin(wanted)]
     table_dir.mkdir(parents=True, exist_ok=True)
 
     status = {"generated_at": pd.Timestamp.now().isoformat(), "n_boot": N_BOOT,
-              "view": args.view, "out": str(args.out), "jobs": str(jobs_path),
-              "stats": str(stats_path), "datasets": {}, "ready_datasets": []}
+              "view": args.view, "model": args.model, "out": str(args.out),
+              "jobs": str(jobs_path), "stats": str(stats_path),
+              "datasets": {}, "ready_datasets": []}
     frames = []
-    for dataset, group in cox.groupby("dataset", sort=True):
+    for dataset, group in selected.groupby("dataset", sort=True):
         entries = []
         for _, job in group.iterrows():
             row = job.to_dict()
@@ -209,20 +222,20 @@ def main() -> int:
             "table": "",
         }
         if complete == total:
-            path = table_dir / f"{dataset}_cox_{args.view}.csv"
+            path = table_dir / f"{dataset}_{model_tag}_{args.view}.csv"
             frame.to_csv(path, index=False)
             status["datasets"][dataset]["table"] = str(path)
             status["ready_datasets"].append(dataset)
             frames.append(frame)
-    combined = table_dir / f"cox_{args.view}_all_ready.csv"
-    table_files = sorted(table_dir.glob(f"*_cox_{args.view}.csv"))
+    combined = table_dir / f"{model_tag}_{args.view}_all_ready.csv"
+    table_files = sorted(table_dir.glob(f"*_{model_tag}_{args.view}.csv"))
     if table_files:
         pd.concat([pd.read_csv(path) for path in table_files],
                   ignore_index=True).to_csv(combined, index=False)
         status["combined_table"] = str(combined)
         status["ready_datasets"] = sorted(
-            path.name[:-len(f"_cox_{args.view}.csv")] for path in table_files)
-    (table_dir / f"cox_{args.view}_status.json").write_text(
+            path.name[:-len(f"_{model_tag}_{args.view}.csv")] for path in table_files)
+    (table_dir / f"{model_tag}_{args.view}_status.json").write_text(
         json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
         "ready_datasets": status["ready_datasets"],

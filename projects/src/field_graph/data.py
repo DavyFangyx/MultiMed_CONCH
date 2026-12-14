@@ -208,17 +208,24 @@ def preflight(
             errors.append(_error("duplicate_field", f"duplicate field {field_id}", field_id=field_id))
         field_ids.append(field_id)
         field_info_by_id[field_id] = info
-        match = next((authority[key] for key in _classification_candidates(field_id, info) if key in authority), None)
         declared = str(info.get("category", "")).strip().upper()
-        if match is None and field_id in _AUXILIARY_FIELDS and declared == "M":
-            match = "M"
-            if not info.get("source") or not info.get("derivation"):
-                errors.append(_error("auxiliary_provenance", f"auxiliary field requires source and derivation metadata: {field_id}", field_id=field_id))
-        if match is None:
-            errors.append(_error("field_unclassified", f"field is absent from authoritative classification: {field_id}", field_id=field_id))
-        elif declared and declared != match:
-            errors.append(_error("category_mismatch", f"declared category for {field_id} disagrees with authoritative table", field_id=field_id, declared=declared, authoritative=match))
-        category = match or declared
+        if str(info.get("field_kind", "")).strip() == "group" or info.get("derived_coordinate"):
+            # Registered logical groups are defined by the C group layer; a
+            # derived routing coordinate (exposure domain / OCA semantic group)
+            # has no single GDC source.  Both still go through the node R/V
+            # support checks below; only the table category lookup is skipped.
+            category = declared
+        else:
+            match = next((authority[key] for key in _classification_candidates(field_id, info) if key in authority), None)
+            if match is None and field_id in _AUXILIARY_FIELDS and declared == "M":
+                match = "M"
+                if not info.get("source") or not info.get("derivation"):
+                    errors.append(_error("auxiliary_provenance", f"auxiliary field requires source and derivation metadata: {field_id}", field_id=field_id))
+            if match is None:
+                errors.append(_error("field_unclassified", f"field is absent from authoritative classification: {field_id}", field_id=field_id))
+            elif declared and declared != match:
+                errors.append(_error("category_mismatch", f"declared category for {field_id} disagrees with authoritative table", field_id=field_id, declared=declared, authoritative=match))
+            category = match or declared
         if category not in _CATEGORIES:
             errors.append(_error("invalid_category", f"invalid category for {field_id}: {category!r}", field_id=field_id))
         if category == "O" and not allow_outcome_fields:
@@ -256,6 +263,8 @@ def preflight(
 
     nodes = _node_map(data.get("nodes"))
     for field_id in field_ids:
+        if str(field_info_by_id.get(field_id, {}).get("field_kind", "")) == "group":
+            continue
         if field_id not in nodes:
             errors.append(_error("node_missing", f"no R/V node snapshot for {field_id}", field_id=field_id))
             continue
@@ -275,14 +284,67 @@ def preflight(
         if not v_ids <= patient_set:
             errors.append(_error("v_extra_patients", f"V for {field_id} contains unknown patients", field_id=field_id, extra=sorted(v_ids-patient_set)))
         observed_ids = {str(pid) for pid, state in r_values.items() if is_observed_state(state)}
-        if observed_ids != v_ids:
+        unavailable = node.get("V_unavailable") or {}
+        if not isinstance(unavailable, dict):
+            errors.append(_error("v_unavailable_schema", f"V_unavailable for {field_id} must be a mapping", field_id=field_id))
+            unavailable = {}
+        unavailable_ids = {str(pid) for pid in unavailable}
+        field_info = field_info_by_id.get(field_id, {})
+        if unavailable and not (
+                str(field_info.get("field_kind", "")) == "group_column"
+                and str(field_info.get("value_type", "")) == "numeric"):
+            errors.append(_error(
+                "v_unavailable_scope",
+                f"V_unavailable is only allowed on numeric semantic group columns: {field_id}",
+                field_id=field_id,
+            ))
+        if not unavailable_ids <= observed_ids:
+            errors.append(_error("v_unavailable_extra", f"V_unavailable for {field_id} is not a subset of observed R", field_id=field_id))
+        if unavailable_ids & v_ids:
+            errors.append(_error("v_unavailable_overlap", f"V and V_unavailable overlap for {field_id}", field_id=field_id))
+        if observed_ids != v_ids | unavailable_ids:
             errors.append(_error(
                 "rv_gate_mismatch",
                 f"V support must equal observed R support for {field_id}; no values are inferred",
                 field_id=field_id,
-                observed_without_value=sorted(observed_ids-v_ids),
+                observed_without_value=sorted(observed_ids-v_ids-unavailable_ids),
                 value_without_observed=sorted(v_ids-observed_ids),
             ))
+        unavailable_values = node.get("V_unavailable_values") or {}
+        if unavailable and not isinstance(unavailable_values, dict):
+            errors.append(_error("v_unavailable_values_schema",
+                                 f"V_unavailable_values for {field_id} must be a mapping",
+                                 field_id=field_id))
+            unavailable_values = {}
+        if unavailable and set(str(pid) for pid in unavailable_values) != unavailable_ids:
+            errors.append(_error("v_unavailable_values_keys",
+                                 f"V_unavailable_values keys must match V_unavailable for {field_id}",
+                                 field_id=field_id))
+        for pid, reason in unavailable.items():
+            if str(reason) != "numeric_conflict":
+                errors.append(_error("v_unavailable_reason", f"unknown V_unavailable reason for {field_id}:{pid}", field_id=field_id, reason=reason))
+            values = unavailable_values.get(pid)
+            if not isinstance(values, (list, tuple)) or len(values) < 2:
+                errors.append(_error("v_unavailable_evidence",
+                                     f"V_unavailable for {field_id}:{pid} lacks at least two source values",
+                                     field_id=field_id, patient_id=pid))
+                continue
+            numbers = []
+            for value in values:
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    number = None
+                if number is None or not math.isfinite(number):
+                    errors.append(_error("v_unavailable_evidence",
+                                         f"V_unavailable for {field_id}:{pid} has a non-finite value",
+                                         field_id=field_id, patient_id=pid, value=value))
+                    break
+                numbers.append(number)
+            if len(numbers) == len(values) and len(set(numbers)) < 2:
+                errors.append(_error("v_unavailable_evidence",
+                                     f"V_unavailable for {field_id}:{pid} values are not distinct",
+                                     field_id=field_id, patient_id=pid))
 
     folds = data.get("folds")
     if not isinstance(folds, list) or not folds:
@@ -443,10 +505,12 @@ def build_project_snapshot(
     """Build a snapshot from the accepted inventory pool.
 
     ``inventory_dir`` is mandatory: the old filtered bank index is never used
-    to decide the field range.  ``pool=formal`` takes the 441 accepted D/P
-    units, ``pool=research`` takes the 511 accepted D/P/M units.  Both use the
-    same fixed split patient support; field availability never intersects the
-    patient set.
+    to decide the field range.  ``pool=formal`` takes the accepted D/P rows and
+    ``pool=research`` the accepted D/P/M rows from that inventory; counts come
+    from the inventory provenance rather than historical 441/511 constants.
+    Both use the same fixed split patient support; field availability never
+    intersects the patient set.  Molecular source attributes are registered as
+    context for the grouped fields and are not scalar inputs.
     """
     root = Path(project_root) if project_root is not None else PROJECT_ROOT
     import sys
@@ -454,9 +518,20 @@ def build_project_snapshot(
         sys.path.insert(0, str(root / "src"))
     from common.datasets import canonical_dataset_name, get_dataset_clinic_files, get_dataset_project_ids, load_dataset_configs
     from common.fields import collapse_patient_values
-    from common.patient_set import display_to_study, endpoint_label_path
+    from common.patient_set import (
+        display_to_study,
+        endpoint_for_dataset,
+        endpoint_label_path,
+        endpoint_split_root,
+    )
     from discovery.landmark import resolve_landmark
     from .inventory import DERIVED_TSS_FIELD, _landmark_raw_values, classify_raw_values
+    from .molecular_groups import (
+        GROUP_SPECS, PENDING_C_PATHS, SOURCE_PREFIX, build_patient_molecular_groups,
+        group_registration,
+    )
+    from .pathology_group import GROUP as PATHOLOGY_GROUP, SPEC as PATHOLOGY_SPEC, build_patient_pathology_groups
+    from .record_groups import ALL_SPECS as RECORD_GROUP_SPECS, build_patient_record_groups
 
     if int(landmark_time) != 0:
         raise ValueError("the accepted inventory was built for landmark_0; other landmark times are not supported")
@@ -465,10 +540,11 @@ def build_project_snapshot(
     canonical = canonical_dataset_name(dataset, configs)
     if canonical not in configs:
         raise ValueError(f"dataset not found in {config_path}: {dataset}")
+    endpoint = endpoint_for_dataset(canonical)
     study = display_to_study(canonical)
-    label_path = endpoint_label_path(canonical, "OS", analyzer_dir=root / "Clinic_Analyzer")
+    label_path = endpoint_label_path(canonical, endpoint, analyzer_dir=root / "Clinic_Analyzer")
     if not label_path.is_file():
-        raise FileNotFoundError(f"OS label metadata missing: {label_path}")
+        raise FileNotFoundError(f"{endpoint} label metadata missing: {label_path}")
     labels: dict[str, dict[str, Any]] = {}
     with label_path.open("r", encoding="utf-8-sig", newline="") as handle:
         for row in csv.DictReader(handle):
@@ -513,7 +589,7 @@ def build_project_snapshot(
     if duplicate_case_ids:
         raise ValueError(f"duplicate raw clinical submitter_id values: {sorted(set(duplicate_case_ids))[:20]}")
     case_by_id = {str(case.get("submitter_id", "")).strip(): case for case in cases if str(case.get("submitter_id", "")).strip()}
-    split_root = root / "Clinic_Analyzer" / "data" / "splits" / "5foldcv"
+    split_root = endpoint_split_root(endpoint, root=root)
     folds = _read_split_folds(split_root, study)
     split_ids = sorted({pid for fold in folds for pid in fold["train"] + fold["test"]})
     # The declared split coverage is the study support.  Label-only patients
@@ -528,6 +604,23 @@ def build_project_snapshot(
         raise ValueError(f"raw clinical cases missing for declared patient support ({len(missing_case_ids)}): {missing_case_ids[:20]}")
     inventory_rows, inventory_meta = _inventory_pool_rows(inventory_dir, canonical, pool)
     inventory_fields = [row["field_path"] for row in inventory_rows]
+    registry_grouped = []
+    registry_pending = []
+    registry_group_rows = {}
+    registry_path = Path(inventory_dir) / "field_registry.csv"
+    if registry_path.is_file():
+        with registry_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            for raw in csv.DictReader(handle):
+                if str(raw.get("dataset", "")).strip() != canonical:
+                    continue
+                use = str(raw.get("current_use", "")).strip()
+                if use == "grouped_context":
+                    registry_grouped.append(str(raw.get("field_path", "")))
+                elif use == "legacy_content_pending":
+                    registry_pending.append(str(raw.get("field_path", "")))
+                path = str(raw.get("field_path", ""))
+                if path in GROUP_SPECS or path == PATHOLOGY_GROUP or path in RECORD_GROUP_SPECS:
+                    registry_group_rows[path] = raw
     if fields is not None and list(fields) != inventory_fields:
         raise ValueError("explicit fields disagree with accepted inventory; snapshot field range must follow the accepted list")
     authority = authoritative_categories(classification_path)
@@ -535,6 +628,20 @@ def build_project_snapshot(
     for row in inventory_rows:
         field_id = row["field_path"]
         category = str(row.get("category", "")).upper()
+        if field_id in GROUP_SPECS or field_id == PATHOLOGY_GROUP or field_id in RECORD_GROUP_SPECS:
+            field_rows[field_id] = {
+                "category": category,
+                "role": row.get("role", "field"),
+                "current_use": row.get("current_use", "formal_model+research_graph"),
+                "alias_of": "",
+                "support_flag": row.get("support_flag", ""),
+                "in_formal_dp_pool": row.get("in_formal_dp_pool", "").lower() == "true",
+                "inventory_pool": pool,
+                "sources": "group_registration",
+                "field_kind": "group",
+                "group_registration": True,
+            }
+            continue
         authoritative = next(
             (authority[key] for key in _classification_candidates(field_id, {}) if key in authority), None
         )
@@ -558,12 +665,51 @@ def build_project_snapshot(
             info.update(dict(_AUXILIARY_FIELDS[field_id]))
         field_rows[field_id] = info
 
+    # G registration: molecular source attributes are context for the two
+    # logical groups, never independent scalar model fields.
+    grouped_source_fields = sorted(set(registry_grouped))
+    pending_c = sorted(set(registry_pending))
+    for field_id, info in field_rows.items():
+        if field_id in GROUP_SPECS:
+            info["encoding_scope"] = "group"
+            info["grouped_into"] = field_id
+        elif field_id in pending_c:
+            info["encoding_scope"] = "pending_C"
+            info["pending_reason"] = "explicit path-level unresolved C definition; not a scalar formal input"
+
+    registered_groups = group_registration()
+    registered_groups[PATHOLOGY_GROUP] = dict(PATHOLOGY_SPEC)
+    for group, spec in RECORD_GROUP_SPECS.items():
+        registered_groups[group] = dict(spec)
+    for group, spec in registered_groups.items():
+        raw = registry_group_rows.get(group) or {}
+        spec["in_formal_dp_pool"] = str(raw.get("in_formal_dp_pool", "")).lower() == "true"
+        spec["in_research_pool"] = str(raw.get("in_research_pool", "")).lower() == "true"
+        spec["support_flag"] = raw.get("support_flag", "not_estimable")
+        spec["current_use"] = raw.get("current_use", "registered_not_estimable")
+
     landmarks = {
         pid: resolve_landmark(case_by_id[pid], True, landmark_time=0, dataset_name=canonical)
         for pid in patients
     }
+    object_rows = {}
+    unknown_object_rows = []
+    for pid in patients:
+        grouped_rows, unknown = build_patient_molecular_groups(
+            case_by_id[pid], landmarks[pid], pid, canonical
+        )
+        grouped_rows.extend(build_patient_pathology_groups(
+            case_by_id[pid], landmarks[pid], pid, canonical
+        ))
+        grouped_rows.extend(build_patient_record_groups(
+            case_by_id[pid], landmarks[pid], pid, canonical
+        ))
+        object_rows[pid] = grouped_rows
+        unknown_object_rows.extend(unknown)
     nodes: dict[str, dict[str, dict[str, Any]]] = {}
     for field_id in field_rows:
+        if field_rows[field_id].get("field_kind") == "group":
+            continue
         r_values: dict[str, str] = {}
         v_values: dict[str, Any] = {}
         r_composition: dict[str, str] = {}
@@ -595,6 +741,7 @@ def build_project_snapshot(
         nodes[field_id] = node
 
     provenance = {
+        "endpoint": endpoint,
         "field_pool_source": "accepted_inventory",
         "inventory_dir": inventory_meta["inventory_dir"],
         "inventory_pool": pool,
@@ -606,6 +753,9 @@ def build_project_snapshot(
         "inventory_pool_order_sha256": inventory_meta["inventory_pool_order_sha256"],
         "inventory_dataset_order_sha256": inventory_meta["inventory_dataset_order_sha256"],
         "inventory_fields": inventory_fields,
+        "grouped_source_fields": sorted(grouped_source_fields),
+        "registered_group_fields": sorted(registered_groups),
+        "pending_C_fields": sorted(pending_c),
         "classification_path": str(Path(classification_path) if classification_path else DEFAULT_CLASSIFICATION_PATH),
         "classification_sha256": _file_sha256(classification_path or DEFAULT_CLASSIFICATION_PATH),
         "label_path": str(label_path),
@@ -631,6 +781,10 @@ def build_project_snapshot(
         "labels": labels,
         "fields": field_rows,
         "nodes": nodes,
+        "groups": registered_groups,
+        "object_rows": object_rows,
+        "unknown_object_rows": unknown_object_rows,
+        "pending_C_fields": sorted(pending_c),
         "folds": folds,
         "provenance": provenance,
     }

@@ -1,6 +1,8 @@
 # 冻结方案契约(PGC 线 / SurvPGC 侧稳定)
 
-本文档定义"冻结方案"的边界:哪些产物被冻结、谁在消费、什么会破坏冻结、如何重生成。权威时间轴协议见 [`../1_landmark/time_axis.md`](../1_landmark/time_axis.md)。
+本文仅适用于旧PGC冻结资产，不决定当前type-wise/CONCH研究输入；当前入口见[协议](../protocol_sum.md)。
+
+本文档定义"冻结方案"的边界:哪些产物被冻结、谁在消费、什么会破坏冻结、如何重生成。权威时间轴协议见 [`../protocol1_landmark/time_axis.md`](../protocol1_landmark/time_axis.md)。
 
 ## 1. 冻结清单与理由
 
@@ -29,11 +31,11 @@
 
 ## 4. 重生成 SOP
 
-1. 明确动机(词表口径决策 / lizhe cart 更新 / 内核 bug 修复)并在 `Test_series_execution_log.md` 登记;
+1. 明确动机(词表口径决策 / lizhe cart 更新 / 内核 bug 修复)并在对应运行日志说明;
 2. `python A_pipeline_pgc/run.py <subcommand> ... --force`(无 --force 会被冻结闸门拒绝);
 3. 验证:与冻结备份逐文件 diff=0(无预期差异时);有预期差异时逐条说明(如 D13 一例);
 4. 重建下游:SurvPGC 侧 `build_workspace.sh`(C 软链)/ hgcn data 拷贝(见 §2);
-5. 在 `Test_series_execution_log.md` 登记产物变化与下游同步。
+5. 在对应运行日志说明产物变化与下游同步。
 
 ## 5. 同步提示
 

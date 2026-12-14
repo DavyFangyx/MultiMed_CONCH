@@ -387,15 +387,93 @@ def _extract_survival_metadata(train_loader, val_loader, test_loader, include_va
 
     return Surv.from_arrays(event=(1-all_censorships).astype(bool), time=all_event_times)
 
-def _collect_train_survival_risks(args, model, train_loader, loss_fn, strict_metrics=False):
-    r"""
-    Run the model over the training fold to collect (times, events, risks),
-    used as the Breslow baseline cohort for cox_surv test metrics.
+def _source_label_arrays(loader):
+    """Return source-precision labels in dataset metadata order.
 
-    The training loader is shuffled (and may be weighted), so it cannot supply
-    patient IDs in metadata order.  Evaluate the same training dataset with a
-    deterministic sequential loader instead; the normal training loader and its
-    sampling are left unchanged.
+    The tensors passed through the training batch are float32.  NLL scoring
+    needs the original float64 label time so a value at the global last edge
+    is not rejected because of a float32 rounding artifact.
+    """
+    metadata = loader.dataset.metadata
+    label_col = loader.dataset.label_col
+    censorship_var = loader.dataset.censorship_var
+    id_column = "case_id" if "case_id" in metadata.columns else "slide_id"
+    patient_ids = [str(value) for value in metadata[id_column].tolist()]
+    if id_column == "slide_id":
+        patient_ids = [value[:12] for value in patient_ids]
+    times = np.asarray(metadata[label_col], dtype=np.float64)
+    censorships = np.asarray(metadata[censorship_var], dtype=np.float64)
+    if not (len(patient_ids) == len(times) == len(censorships)):
+        raise ValueError(
+            "source label arrays do not align with metadata rows: "
+            f"ids={len(patient_ids)} time={len(times)} censor={len(censorships)}"
+        )
+    return patient_ids, times, censorships
+
+
+def _build_nll_train_metadata(loader, *, patient_ids=None, risks=None):
+    """Build the true training-fold NLL baseline metadata.
+
+    This is deliberately separate from the legacy IPCW/censoring reference
+    (train+val+test): NLL baselines must use only the training fold.  Patient
+    IDs, source float64 times and events are validated; missing, extra,
+    duplicate or non-0/1 rows are hard failures.
+    """
+    ids, times, censorships = _source_label_arrays(loader)
+    if len(set(ids)) != len(ids):
+        raise ValueError("source training metadata has duplicate patient IDs")
+    if patient_ids is None:
+        selected_ids = list(ids)
+        selected_times = np.asarray(times, dtype=np.float64)
+        selected_censorships = np.asarray(censorships, dtype=np.float64)
+        selected_risks = None
+    else:
+        selected_ids = [str(pid) for pid in patient_ids]
+        if len(set(selected_ids)) != len(selected_ids):
+            raise ValueError("NLL training patient IDs contain duplicates")
+        missing = sorted(set(ids) - set(selected_ids))
+        extra = sorted(set(selected_ids) - set(ids))
+        if missing or extra:
+            raise ValueError(
+                "NLL training patient support differs from source labels: "
+                f"missing={missing[:10]} extra={extra[:10]}"
+            )
+        lookup = {pid: index for index, pid in enumerate(ids)}
+        indices = [lookup[pid] for pid in selected_ids]
+        selected_times = np.asarray(times, dtype=np.float64)[indices]
+        selected_censorships = np.asarray(censorships, dtype=np.float64)[indices]
+        if risks is None:
+            raise ValueError("NLL training risks are required when patient IDs are supplied")
+        selected_risks = np.asarray(risks, dtype=np.float64)
+        if len(selected_risks) != len(selected_ids):
+            raise ValueError(
+                f"NLL training risks length {len(selected_risks)} != patients {len(selected_ids)}"
+            )
+        if not np.all(np.isfinite(selected_risks)):
+            raise ValueError("NLL training risks contain non-finite values")
+    events = 1.0 - selected_censorships
+    if not np.all(np.isfinite(selected_times)) or np.any(selected_times <= 0.0):
+        raise ValueError("NLL training source times must be finite and >0")
+    if (not np.all(np.isfinite(events))
+            or not np.isin(events, (0.0, 1.0)).all()):
+        raise ValueError("NLL training source events must be exactly 0/1")
+    return {
+        "patient_ids": selected_ids,
+        "time": selected_times,
+        "event": events.astype(bool),
+        "risk": selected_risks,
+        "source": "train_fold_source_labels",
+    }
+
+
+def _collect_train_survival_risks_with_ids(args, model, train_loader, loss_fn,
+                                           strict_metrics=False):
+    r"""
+    Run the model over the training fold and return (times, events, risks, ids).
+
+    The first three values keep the historical tuple used by legacy survival
+    metrics.  ``ids`` is returned separately so NLL scoring can align source
+    float64 labels by patient ID without changing the legacy metric path.
     """
     eval_loader = _get_split_loader(
         args,
@@ -413,7 +491,18 @@ def _collect_train_survival_risks(args, model, train_loader, loss_fn, strict_met
     times = np.array([train_results[i]['time'] for i in patient_ids], dtype=np.float64)
     censorships = np.array([train_results[i]['censorship'] for i in patient_ids], dtype=np.float64)
     risks = np.array([train_results[i]['risk'] for i in patient_ids], dtype=np.float64)
-    return times, (1.0 - censorships) > 0.5, risks
+    return times, (1.0 - censorships) > 0.5, risks, patient_ids
+
+
+def _collect_train_survival_risks(args, model, train_loader, loss_fn, strict_metrics=False):
+    r"""
+    Historical public wrapper: return only (times, events, risks) for the
+    legacy Cox Breslow metric baseline.
+    """
+    times, events, risks, _ = _collect_train_survival_risks_with_ids(
+        args, model, train_loader, loss_fn, strict_metrics=strict_metrics
+    )
+    return times, events, risks
 
 def _unpack_data(modality, device, data):
     clinic_mask = None
@@ -965,7 +1054,7 @@ def _write_metrics_status(path, status):
                       encoding="utf-8")
 
 
-def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_train=None, train_survival_risks=None, metrics_input_path=None, metrics_status_path=None, strict_metrics=False):
+def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_train=None, train_survival_risks=None, metrics_input_path=None, metrics_status_path=None, strict_metrics=False, nll_train=None):
     device=torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model.eval()
 
@@ -1157,6 +1246,20 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
             json.dumps(metric_status, ensure_ascii=False, indent=2, allow_nan=True) + "\n",
             encoding="utf-8",
         )
+    source_patient_ids = None
+    source_event_times = None
+    source_censorships = None
+    if metrics_input_path is not None:
+        # Source labels are kept beside the batch tensors: the batch time is
+        # float32, while NLL scoring must use the original float64 value.
+        source_patient_ids, source_event_times, source_censorships = _source_label_arrays(loader)
+        evaluated_ids = [str(pid) for pid in all_patient_ids]
+        if id_column == "slide_id":
+            evaluated_ids = [pid[:12] for pid in evaluated_ids]
+        if source_patient_ids != evaluated_ids:
+            raise ValueError(
+                "source label patient IDs do not align with evaluated patient IDs"
+            )
     if metrics_input_path is not None:
         # raw (row-level, pre-filter) inputs of _calculate_metrics + the exact
         # metrics it returned; the offline script re-applies the same filters.
@@ -1191,6 +1294,14 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
                 ),
                 "survival_train_time": None if survival_train is None else np.asarray(survival_train["time"], dtype=np.float64),
                 "survival_train_event": None if survival_train is None else np.asarray(survival_train["event"], dtype=bool),
+                "source_patient_ids": None if source_patient_ids is None else list(source_patient_ids),
+                "source_event_times": None if source_event_times is None else np.asarray(source_event_times, dtype=np.float64),
+                "source_censorships": None if source_censorships is None else np.asarray(source_censorships, dtype=np.float64),
+                "nll_train_patient_ids": None if nll_train is None else list(nll_train["patient_ids"]),
+                "nll_train_time": None if nll_train is None else np.asarray(nll_train["time"], dtype=np.float64),
+                "nll_train_event": None if nll_train is None else np.asarray(nll_train["event"], dtype=bool),
+                "nll_train_risk": None if nll_train is None or nll_train.get("risk") is None else np.asarray(nll_train["risk"], dtype=np.float64),
+                "nll_train_source": None if nll_train is None else nll_train.get("source"),
                 "slide_ids": list(all_patient_ids),
                 "metrics": {
                     "cindex": float(c_index),
@@ -1203,6 +1314,21 @@ def _summary(args, dataset_factory, model, modality, loader, loss_fn, survival_t
             },
         )
     return patient_results, c_index, c_index2, BS, IBS, iauc, iauc_list, total_loss, []
+
+
+def _cox_fit_converged(grad_max, grad_tol, loss_initial, loss_final, finite_parameters):
+    """Convergence boundary for the clinic Cox L-BFGS fit.
+
+    A zero-iteration fit is valid when the initial (already stationary) point
+    meets the unchanged gradient tolerance and the loss and parameters are
+    finite.  A high gradient, non-finite loss/gradient, or non-finite
+    parameters is not converged.
+    """
+    return bool(
+        np.isfinite(grad_max) and grad_max <= grad_tol
+        and np.isfinite(loss_initial) and np.isfinite(loss_final)
+        and finite_parameters
+    )
 
 
 def _fit_clinic_cox_converged(args, model, train_loader, loss_fn, fold):
@@ -1300,7 +1426,10 @@ def _fit_clinic_cox_converged(args, model, train_loader, loss_fn, fold):
         if iterations >= max_iter or restarts >= 5:
             break
         restarts += 1
-    converged = bool(iterations > 0 and np.isfinite(grad_max) and grad_max <= grad_tol)
+    finite_parameters = all(
+        bool(torch.isfinite(parameter).all()) for parameter in model.parameters())
+    converged = _cox_fit_converged(
+        grad_max, grad_tol, loss_initial, loss_final, finite_parameters)
     report = {
         "modality": "clinic_cox",
         "fold": int(fold),
@@ -1368,62 +1497,14 @@ def _get_lr_scheduler(args, optimizer, dataloader):
 
 
 def _step(cur, args, loss_fn, model, optimizer, scheduler, train_loader, val_loader, test_loader):
-    fixed_final_epoch = bool(getattr(args, "fixed_final_epoch", False))
-    all_survival = _extract_survival_metadata(
-        train_loader, val_loader, test_loader,
-        include_val_test=not fixed_final_epoch,
-    )
-    if fixed_final_epoch:
-        ckpt_path = os.path.join(args.results_dir, "s_{}_checkpoint.pt".format(cur))
-        if args.modality == "clinic_cox" and args.bag_loss == "cox_surv":
-            _fit_clinic_cox_converged(args, model, train_loader, loss_fn, cur)
-        else:
-            for epoch in range(args.max_epochs):
-                _train_loop_survival(args, epoch, model, args.modality, train_loader,
-                                     optimizer, scheduler, loss_fn)
-            print('Fixed final epoch checkpoint saved: epoch {}'.format(args.max_epochs - 1))
-        _save_model_checkpoint(model, ckpt_path, args)
-
-        # All reported val/test metrics and patient predictions come from this
-        # one checkpoint.  No val/test C is read before this point.
-        model = _load_model_checkpoint(model, ckpt_path, args)
-        train_survival_risks = None
-        if args.bag_loss == 'cox_surv':
-            print('Collecting train risks for the cox Breslow baseline')
-            train_survival_risks = _collect_train_survival_risks(
-                args, model, train_loader, loss_fn, strict_metrics=True)
-        results_dict_val, val_cindex, val_cindex_ipcw, val_BS, val_IBS, val_iauc, val_iauc_list, val_loss, _ = _summary(
-            args, args.dataset_factory, model, args.modality, val_loader, loss_fn,
-            all_survival, train_survival_risks,
-            metrics_status_path=os.path.join(
-                args.results_dir, 'val_fold{}_metrics_status.json'.format(cur)),
-            strict_metrics=True,
+    if bool(getattr(args, "fixed_final_epoch", False)):
+        raise ValueError(
+            "fixed_final_epoch is retired: the formal clinical protocol trains "
+            "all models epoch-wise, selects the best-val checkpoint from "
+            "save_best_from_epoch, uses the legacy train+val+test censoring "
+            "reference, and does not use the L-BFGS convergence path"
         )
-        final_df = pd.DataFrame([{
-            'val_cindex': val_cindex,
-            'val_cindex_ipcw': val_cindex_ipcw,
-            'val_IBS': val_IBS,
-            'val_iauc': val_iauc,
-            'val_iauc_list': val_iauc_list,
-            "val_loss": val_loss,
-            'val_BS': val_BS,
-        }])
-        final_df.to_csv(os.path.join(args.results_dir, 'val_result_fold{}.csv'.format(cur)))
-        _save_pkl(os.path.join(args.results_dir, 'split_{}_results_val.pkl'.format(cur)),
-                  results_dict_val)
-
-        print('Start testing')
-        results_dict, test_cindex, test_cindex_ipcw, test_BS, test_IBS, test_iauc, test_iauc_list, total_loss, attn_matrix = _summary(
-            args, args.dataset_factory, model, args.modality, test_loader, loss_fn,
-            all_survival, train_survival_risks,
-            metrics_input_path=os.path.join(args.results_dir, 'fold{}_metrics_input.pkl'.format(cur)),
-            metrics_status_path=os.path.join(
-                args.results_dir, 'test_fold{}_metrics_status.json'.format(cur)),
-            strict_metrics=True,
-        )
-        print('Final test c-index: {:.4f}'.format(test_cindex))
-        return results_dict, (test_cindex, test_cindex_ipcw, test_BS, test_IBS, test_iauc, test_iauc_list, total_loss), attn_matrix
-
+    all_survival = _extract_survival_metadata(train_loader, val_loader, test_loader)
     val_cindex_max = 0
     best_start_epoch = getattr(args, "save_best_from_epoch", 10)
 
@@ -1477,10 +1558,19 @@ def _step(cur, args, loss_fn, model, optimizer, scheduler, train_loader, val_loa
     train_survival_risks = None
     if args.bag_loss == 'cox_surv':
         print('Collecting train risks for the cox Breslow baseline')
-        train_survival_risks = _collect_train_survival_risks(args, model, train_loader, loss_fn)
+        train_times, train_events, train_risks, train_ids = (
+            _collect_train_survival_risks_with_ids(args, model, train_loader, loss_fn)
+        )
+        train_survival_risks = (train_times, train_events, train_risks)
+        nll_train = _build_nll_train_metadata(
+            train_loader, patient_ids=train_ids, risks=train_risks
+        )
+    else:
+        nll_train = _build_nll_train_metadata(train_loader)
     results_dict, test_cindex, test_cindex_ipcw, test_BS, test_IBS, test_iauc, test_iauc_list, total_loss, attn_matrix = _summary(
         args, args.dataset_factory, model, args.modality, test_loader, loss_fn, all_survival, train_survival_risks,
         metrics_input_path=os.path.join(args.results_dir, 'fold{}_metrics_input.pkl'.format(cur)),
+        nll_train=nll_train,
     )
     print('Final test c-index: {:.4f}'.format(test_cindex))
     return results_dict, (test_cindex, test_cindex_ipcw, test_BS, test_IBS, test_iauc, test_iauc_list, total_loss), attn_matrix

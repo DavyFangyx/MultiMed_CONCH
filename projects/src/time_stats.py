@@ -374,15 +374,73 @@ def _is_surgery_type(value) -> bool:
     return any(token in text for token in SURGERY_TYPE_TOKENS)
 
 
-def _is_prior_diagnosis(diagnosis: dict) -> bool:
-    if str(diagnosis.get("diagnosis_is_primary_disease")).strip().lower() == "false":
+def _is_non_primary_diagnosis(diagnosis: dict) -> bool:
+    """``diagnosis_is_primary_disease=false`` only means "not the study primary".
+
+    It covers synchronous/subsequent primaries, metastasis, recurrence and
+    progression, so it is *not* evidence of a prior history on its own.
+    """
+    return str(diagnosis.get("diagnosis_is_primary_disease")).strip().lower() == "false"
+
+
+def _is_prior_diagnosis_legacy(diagnosis: dict) -> bool:
+    """Pre-fix 2026-12-08 control only (never used by default).
+
+    Kept callable so the impact assessment can reproduce the old rule that
+    treated every non-primary record as prior history.
+    """
+    if _is_non_primary_diagnosis(diagnosis):
         return True
     return _norm_cat(diagnosis.get("classification_of_tumor")) == "prior primary"
 
 
+def _is_prior_diagnosis(diagnosis: dict, *, legacy: bool = False) -> bool:
+    """Confirmed prior history: explicit ``classification_of_tumor`` only."""
+    if legacy:
+        return _is_prior_diagnosis_legacy(diagnosis)
+    return _norm_cat(diagnosis.get("classification_of_tumor")) == "prior primary"
+
+
+def _non_primary_baseline(diagnosis: dict, ctx: dict) -> bool:
+    """Non-primary parent that the pre-fix rule zeroed while primary has prior cancer.
+
+    Only in fixed mode: known times <= 0 stay at the baseline point, known
+    future times keep their real days, and unknown times become unlocated.
+    """
+    return (
+        bool(ctx.get("primary_prior_malignancy"))
+        and not ctx.get("legacy_prior_rule", False)
+        and _is_non_primary_diagnosis(diagnosis)
+        and not _is_prior_diagnosis(diagnosis)
+    )
+
+
+def _prior_branch_zeroes(diagnosis: dict, ctx: dict) -> bool:
+    """Whether the prior-history point rule may apply to this parent record.
+
+    Legacy mode reproduces the old rule unchanged. In fixed mode an explicit
+    prior diagnosis with a positive ``days_to_diagnosis`` is contradictory
+    (future event vs prior history): it is *not* forced to 0 and is kept on
+    its actual days so that T0 rejects it, pending adjudication.
+    """
+    if not ctx.get("primary_prior_malignancy"):
+        return False
+    if not _is_prior_diagnosis(diagnosis, legacy=ctx.get("legacy_prior_rule", False)):
+        return False
+    if ctx.get("legacy_prior_rule", False):
+        return True
+    days = _to_float(diagnosis.get("days_to_diagnosis"))
+    return days is None or days <= 0
+
+
 def _primary_diagnoses(case: dict) -> list[dict]:
+    # Same member set as before the fix: neither non-primary nor explicit
+    # prior-history records count as the study primary diagnosis.
     diagnoses = [item for item in _iter_dict_items(case.get("diagnoses"))]
-    primaries = [item for item in diagnoses if not _is_prior_diagnosis(item)]
+    primaries = [
+        item for item in diagnoses
+        if not _is_non_primary_diagnosis(item) and not _is_prior_diagnosis(item)
+    ]
     return primaries or diagnoses
 
 
@@ -467,7 +525,7 @@ def _located_event_days(treatments: list[dict], follow_days: list) -> list:
     return days
 
 
-def _case_context(case: dict) -> dict:
+def _case_context(case: dict, *, legacy_prior_rule: bool = False) -> dict:
     diagnoses = [item for item in _iter_dict_items(case.get("diagnoses"))]
     treatments = []
     for diagnosis in diagnoses:
@@ -525,6 +583,7 @@ def _case_context(case: dict) -> dict:
         "earliest_tx_start": earliest_tx_start,
         "surgery_days": surgery_days,
         "primary_prior_malignancy": primary_prior_malignancy,
+        "legacy_prior_rule": bool(legacy_prior_rule),
         "has_resection_evidence": any(
             _has_pathologic_anchor(item)
             or any(
@@ -573,8 +632,13 @@ def _finalize_interval(t_lo, t_hi=None, *, unlocated=False, non_informative=Fals
 
 def _interval_diagnosis(obj: dict, ctx: dict):
     days = _to_float(obj.get("days_to_diagnosis"))
-    if _is_prior_diagnosis(obj) and ctx.get("primary_prior_malignancy"):
+    if _prior_branch_zeroes(obj, ctx):
         return _finalize_interval(0.0, 0.0)
+    if _non_primary_baseline(obj, ctx):
+        if days is None:
+            return _finalize_interval(None, None, unlocated=True)
+        if days <= 0:
+            return _finalize_interval(0.0, 0.0)
     if days is None:
         return _finalize_interval(None, None, unlocated=True)
     if days == 0:
@@ -583,16 +647,9 @@ def _interval_diagnosis(obj: dict, ctx: dict):
 
 
 def _interval_treatment(obj: dict, diagnosis: dict, ctx: dict):
-    if _is_prior_diagnosis(diagnosis) and ctx.get("primary_prior_malignancy"):
-        return _finalize_interval(0.0, 0.0)
     start = _to_float(obj.get("days_to_treatment_start"))
     end = _to_float(obj.get("days_to_treatment_end"))
     category = _norm_cat(obj.get("timepoint_category"))
-    if category == "prior to diagnosis":
-        prior_tx = _norm_cat(diagnosis.get("prior_treatment"))
-        if prior_tx == "yes":
-            return _finalize_interval(0.0, 0.0)
-        return _finalize_interval(None, None, unlocated=True)
     t_lo = None
     if _is_non_empty(obj.get("treatment_outcome")) and end is not None:
         t_lo = end + DELTA_RESP
@@ -600,17 +657,39 @@ def _interval_treatment(obj: dict, diagnosis: dict, ctx: dict):
         t_lo = end
     elif start is not None:
         t_lo = start
+    # An explicit positive start/end is a known future event. Neither the
+    # prior-history point rule nor the "prior to diagnosis" category may
+    # rewrite it to the baseline point; such contradictions keep their real
+    # time (T0 rejects them) and are listed separately.
+    future = any(value is not None and value > 0 for value in (start, end))
+    legacy = bool(ctx.get("legacy_prior_rule", False))
+    if (legacy or not future) and _prior_branch_zeroes(diagnosis, ctx):
+        return _finalize_interval(0.0, 0.0)
+    if category == "prior to diagnosis" and (legacy or not future):
+        prior_tx = _norm_cat(diagnosis.get("prior_treatment"))
+        if prior_tx == "yes":
+            return _finalize_interval(0.0, 0.0)
+        return _finalize_interval(None, None, unlocated=True)
+    if _non_primary_baseline(diagnosis, ctx):
+        if t_lo is None:
+            return _finalize_interval(None, None, unlocated=True)
+        if t_lo <= 0:
+            return _finalize_interval(0.0, 0.0)
     if t_lo is None:
         return _finalize_interval(None, None, unlocated=True)
     return _finalize_interval(t_lo, _t_hi_for_record(t_lo, ctx))
 
 
 def _interval_pathology(obj: dict, diagnosis: dict, ctx: dict):
-    if _is_prior_diagnosis(diagnosis) and ctx.get("primary_prior_malignancy"):
+    if _prior_branch_zeroes(diagnosis, ctx):
         return _finalize_interval(0.0, 0.0)
     treatments = list(_iter_treatment_items(diagnosis))
     klass = _pathology_class(diagnosis, treatments)
     diagnosis_days = _to_float(diagnosis.get("days_to_diagnosis"))
+    if _non_primary_baseline(diagnosis, ctx) and diagnosis_days is not None and diagnosis_days <= 0:
+        if klass == "P3":
+            return _finalize_interval(None, None, unlocated=True)
+        return _finalize_interval(0.0, 0.0)
     if klass == "P3" or diagnosis_days is None:
         return _finalize_interval(None, None, unlocated=True)
     t_lo = diagnosis_days
@@ -717,9 +796,9 @@ def _empty_slots() -> OrderedDict:
     return OrderedDict((family, []) for family in TIME_FAMILIES)
 
 
-def _collect_entity_slots(case: dict) -> OrderedDict:
+def _collect_entity_slots(case: dict, *, legacy_prior_rule: bool = False) -> OrderedDict:
     slots = _empty_slots()
-    ctx = _case_context(case)
+    ctx = _case_context(case, legacy_prior_rule=legacy_prior_rule)
 
     for diagnosis in _iter_dict_items(case.get("diagnoses")):
         t_lo, t_hi, status = _interval_diagnosis(diagnosis, ctx)
@@ -746,7 +825,8 @@ def _collect_entity_slots(case: dict) -> OrderedDict:
     return slots
 
 
-def extract_patient_time_record(case: dict, dataset_name: str | None = None) -> dict:
+def extract_patient_time_record(case: dict, dataset_name: str | None = None, *,
+                                legacy_prior_rule: bool = False) -> dict:
     demographic = case.get("demographic") if isinstance(case.get("demographic"), dict) else {}
     vital_status = _normalize_vital_status(demographic.get("vital_status"))
     days_to_death = _to_float(demographic.get("days_to_death"))
@@ -777,7 +857,7 @@ def extract_patient_time_record(case: dict, dataset_name: str | None = None) -> 
             ("year_of_diagnosis", _year_of_diagnosis(case)),
         ]
     )
-    record["_slots"] = _collect_entity_slots(case)
+    record["_slots"] = _collect_entity_slots(case, legacy_prior_rule=legacy_prior_rule)
     return record
 
 

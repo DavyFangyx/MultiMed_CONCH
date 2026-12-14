@@ -1,35 +1,23 @@
-# 数据规则总纲(protocol/)
+# 数据规则总纲
 
-**规则协议层**:三条规则的**本体与唯一权威**。执行层文档(`Test_series_spec.md` 规格、
-`Test_series_execution_log.md` 执行日志、`experiment_list/` 清单与 runbook/usage)
-**引用本目录**;冲突时以本目录为准(除非执行日志登记了更新的用户拍板)。
+本页保留规则0／1／2的数据处理调用关系，并链接矩阵之后的规则3训练与评估。字段管线按步骤引用相应协议，协议正文不从历史运行日志重新推导；用户后续明确裁定覆盖对应旧条款。本文不复制各协议的详细规则。
 
-| 编号 | 规则 | 主页 |
+| 协议 | 管线引用位置 | 说明 |
 |---|---|---|
-| **规则0** | 队列与患者筛选:按癌种配置 OS/PFI → label 患者集 → n_event 四档；本轮仅 OS 主集 | [`protocol0_cohort_selection/cohort_rules.md`](protocol0_cohort_selection/cohort_rules.md) |
-| **规则1** | landmark 三要件(时间轴协议) | [`protocol1_landmark/time_axis.md`](protocol1_landmark/time_axis.md) §3/§4 |
-| **规则2** | 分类与时点驱动准入；覆盖率/近常数描述；别名登记；编码与方案装配 | [`protocol2_field_processing/field_filter.md`](protocol2_field_processing/field_filter.md) |
+| [规则0：队列与患者筛选](protocol0_cohort_selection/cohort_rules.md) | **B** 确定癌种、OS/PFI及患者范围 | 当前32癌种、固定split、标签与支持；旧事件数分档只解释旧结果 |
+| [规则1：时间轴与landmark](protocol1_landmark/time_axis.md) | **D** 判定T0可用记录 | t_record判据及临床可用性；[推导与实例](protocol1_landmark/t_record_derivation.md)、[轴锚点审计](protocol1_landmark/index_date_anchor_audit.md)保留为依据；[t_write](protocol1_landmark/t_write.md)不参与landmark |
+| [规则2：字段处理](protocol2_field_processing/field_filter.md) | **C／E／F／G／I** 的对应字段处理规则 | 对象/字段定义、取值与冲突、R/V、用途池及编码；不把C的对象分组混同R5预测实验，也不恢复旧R3/R4硬删阈值 |
+| [规则3：训练与评估](protocol3_evaluation/evaluation.md) | **J之后** 的模型训练、评分与汇总 | 当前旧临床训练设置、分箱与删失参考、C/NLL/v、分层配对bootstrap；实验配置另见experiments |
 
-- 字段规则 **R0–R6 是历史实现编号**，不是新分类 D/P/M/O；旧阈值不能覆盖规则2顶部的当前准入政策，历史 R0 **≠ 规则0**。
-- 规则1 目录 = 原 `z_notes/time_axis/` 整体迁入(2026-10-10,**内容未动**);规则2 的 `field_filter.md` /
-  `frozen_schemes_contract.md` 分别自 `tcga_pipeline/`、`time_axis/` 迁入,内容未动(2026-10-10 起随协议层修订)。
-- 评估口径(5 折 `cv_c_mean`、seed 0、max_epochs 12、不伪造独立测试集)暂留在 spec §2,
-  **尚未迁入本目录**——迁入前该条仍以 spec §2 为权威(登记为待办,勿误以为协议层已覆盖)。
+完整数据流 **A→B→C→D→E→F→G→H→I→J** 见[Main 字段管线说明](../results/main_pipeline_reconnect_20261212/Main_管线改造与验收.md)；[字段主管线定义](tcga_pipeline/field_main_pipeline.md)说明各阶段职责，snapshot只是H的编码前保存节点。
 
-## 目录结构
+| 其他内容 | 既有入口 |
+|---|---|
+| 实验目标、比较配置与研究输出 | [实验执行清单](../experiments/实验执行清单.md)及同目录实验一至五 |
+| 逐族处理与真实病例 | [Main](../results/main_pipeline_reconnect_20261212/Main_管线改造与验收.md)、[对象组织依据](tcga_pipeline/field_multirecord_objects.md)；含真实病例，原始审计与固定 split 分母分别说明 |
+| 参考文献与论文附录 | [reference/](reference/)，集中保存论文PDF及Liu2018附录；OS/PFI 的核对口径与任务说明见[规则0配套说明](protocol0_cohort_selection/OS_PFI实现与Liu2018表3核对说明.md)（审计产物已归档） |
+| 旧实现说明 | [backup/experiment_list/](backup/experiment_list/)、[backup/a_manual/](backup/a_manual/)，只用于对应旧版本追溯 |
+| 旧PGC冻结资产 | [frozen_schemes_contract](protocol2_field_processing/frozen_schemes_contract.md)，只适用于该支线，不代替现行临床输入 |
+| 版本与审计记录 | [Main 实验协议差异审计](../results/protocol_audit_20261213/Main_实验协议差异审计.md)；文档更新不改变代码与结果的验证状态 |
 
-```text
-z_notes 下平级(2026-10-10 扁平化):
-  protocol_sum.md                     ← 本页(总纲)
-  protocol0_cohort_selection/
-    cohort_rules.md                     = 规则0 权威(gt≤0 → label 患者集 → 四档)
-  protocol1_landmark/                   = 原 z_notes/time_axis/
-    time_axis.md                          = 规则1 权威协议(landmark 三要件 + t_record 判据)
-    t_record_derivation.md                = t_record 推导附录
-    index_date_anchor_audit.md            = 轴锚点审计附录
-    t_write.md                            = 入库时间审计(另册,不参与泄露判定)
-  protocol2_field_processing/
-    field_filter.md                       = 规则2 权威(R0–R6 准入 + 编码基座索引)
-    frozen_schemes_contract.md            = PGC 线冻结契约(原 z_notes/time_axis/)
-    probe_*_20261008.md                   = R4 豁免 / R5 别名的决策依据探查(原 z_notes/tcga_pipeline/)
-```
+当前模型输入为 type-wise 两态编码；旧三态结果属于旧编码，不用于两态实验。当前执行只按规则0／1／2／3及实验正文。

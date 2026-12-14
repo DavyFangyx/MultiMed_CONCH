@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test_5 链 Δ 共享库:臂表读取 / 链 Δ 构建 / 统计量 / 配对散点绘图。
 
-命题(Test_series_spec.md §8bis):换 E/M/Q 轴后两条链的结论不变。
+旧Test_5命题：换 E/M/Q 轴后两条链的结论不变。
 检验对象 = 链 Δ(基线轴 vs 换轴,逐 (dataset, work) 配对),不是绝对水平:
 
   时间轴链 ΔT(X)  = c(report) − c(deleak)     逐 (dataset, work)  泄漏高估量

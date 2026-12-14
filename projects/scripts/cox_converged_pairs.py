@@ -169,113 +169,146 @@ def _bootstrap_delta(pair_folds, single_folds, n_boot: int, seed: int = 0):
     return float(low), float(high), int(len(draws) - values.size)
 
 
+def _analyze_pair_task(task: dict) -> dict:
+    """Compute one pair's C/CI/deltas and risks; safe to run in a process pool."""
+    dataset = task["dataset"]
+    run_dir = Path(task["run_dir"])
+    idx = task["idx"]
+    pair_folds = {}
+    missing = []
+    for fold in range(5):
+        values = load_fold(run_dir, fold)
+        if values is None:
+            missing.append(fold)
+        else:
+            pair_folds[fold] = values
+    if missing:
+        return {"idx": idx, "dataset": dataset, "risks": [], "row": {
+            "dataset": dataset, "field_a": task["field_a"], "field_b": task["field_b"],
+            "status": "blocked_missing_folds", "missing_folds": ",".join(map(str, missing)),
+            "run_dir": str(run_dir),
+        }}
+    single_a = task["single_a"]
+    single_b = task["single_b"]
+    if single_a is None or single_b is None:
+        return {"idx": idx, "dataset": dataset, "risks": [], "row": {
+            "dataset": dataset, "field_a": task["field_a"], "field_b": task["field_b"],
+            "status": "blocked_missing_single", "run_dir": str(run_dir),
+        }}
+    n_boot = task["n_boot"]
+    fold_c = {
+        fold: cindex([row["event"] for row in values],
+                     [row["time"] for row in values],
+                     [row["risk"] for row in values])
+        for fold, values in pair_folds.items()
+    }
+    pair_mean = float(np.mean(list(fold_c.values())))
+    ci_low, ci_high, invalid = bootstrap_mean_c(pair_folds, n_boot, seed=0)
+    run_a = Path(str(single_a["run_dir"]))
+    run_b = Path(str(single_b["run_dir"]))
+    single_a_folds = {fold: load_fold(run_a, fold) for fold in range(5)}
+    single_b_folds = {fold: load_fold(run_b, fold) for fold in range(5)}
+    if any(value is None for value in single_a_folds.values()) or \
+            any(value is None for value in single_b_folds.values()):
+        return {"idx": idx, "dataset": dataset, "risks": [], "row": {
+            "dataset": dataset, "field_a": task["field_a"], "field_b": task["field_b"],
+            "status": "blocked_missing_single_folds", "run_dir": str(run_dir),
+        }}
+    delta_b_low, delta_b_high, delta_b_invalid = _bootstrap_delta(
+        pair_folds, single_a_folds, n_boot, seed=0)
+    delta_a_low, delta_a_high, delta_a_invalid = _bootstrap_delta(
+        pair_folds, single_b_folds, n_boot, seed=0)
+    delta_b = pair_mean - float(single_a["mean_c"])
+    delta_a = pair_mean - float(single_b["mean_c"])
+    row = {
+        "dataset": dataset,
+        "field_a": task["field_a"],
+        "field_b": task["field_b"],
+        "category_a": single_a.get("category", ""),
+        "category_b": single_b.get("category", ""),
+        "n_patients": single_a.get("n_patients", ""),
+        "events": single_a.get("events", ""),
+        **{f"fold_{fold}_c": fold_c[fold] for fold in range(5)},
+        "mean_c": pair_mean,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "bootstrap_invalid": invalid,
+        "status": status_of(ci_low, ci_high),
+        "single_a_mean_c": float(single_a["mean_c"]),
+        "single_a_ci_low": float(single_a["ci_low"]),
+        "single_a_ci_high": float(single_a["ci_high"]),
+        "single_b_mean_c": float(single_b["mean_c"]),
+        "single_b_ci_low": float(single_b["ci_low"]),
+        "single_b_ci_high": float(single_b["ci_high"]),
+        "delta_b_given_a": delta_b,
+        "delta_a_given_b": delta_a,
+        "delta_vs_best_single": pair_mean - max(
+            float(single_a["mean_c"]), float(single_b["mean_c"])),
+        "run_dir": str(run_dir),
+        "delta_b_ci_low": delta_b_low,
+        "delta_b_ci_high": delta_b_high,
+        "delta_a_ci_low": delta_a_low,
+        "delta_a_ci_high": delta_a_high,
+        "delta_bootstrap_invalid": max(delta_a_invalid, delta_b_invalid),
+    }
+    risks = []
+    for fold, values in pair_folds.items():
+        for patient in values:
+            risks.append({
+                "dataset": dataset,
+                "run_name": task["run_name"],
+                "fold": fold,
+                "patient_id": patient["patient_id"],
+                "time": patient["time"],
+                "event": int(patient["event"]),
+                "risk": patient["risk"],
+            })
+    return {"idx": idx, "dataset": dataset, "row": row, "risks": risks}
+
+
 def analyze(out: Path, *, table: Path | None = None, n_boot: int = N_BOOT,
-            basename: str = "cox_pairs") -> dict:
+            basename: str = "cox_pairs", datasets: set[str] | None = None,
+            workers: int = 1) -> dict:
     table = table or _single_table(out)
     singles = pd.read_csv(table).set_index(["dataset", "field"])
     pair_path = _pair_job_dir(out) / "pair_jobs.csv"
     pairs = pd.read_csv(pair_path)
+    if datasets:
+        pairs = pairs[pairs["dataset"].isin(datasets)].copy()
     pair_dir = _pair_job_dir(out)
+
+    tasks = []
+    for dataset, group in pairs.groupby("dataset", sort=True):
+        for _, job in group.iterrows():
+            key_a = (dataset, job["field_a"])
+            key_b = (dataset, job["field_b"])
+            single_a = singles.loc[key_a].to_dict() if key_a in singles.index else None
+            single_b = singles.loc[key_b].to_dict() if key_b in singles.index else None
+            tasks.append({
+                "idx": len(tasks), "dataset": dataset, "run_name": job["run_name"],
+                "field_a": job["field_a"], "field_b": job["field_b"],
+                "run_dir": str(job["output_dir"]), "single_a": single_a,
+                "single_b": single_b, "n_boot": n_boot,
+            })
+    if workers > 1 and len(tasks) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            results = list(executor.map(_analyze_pair_task, tasks, chunksize=1))
+    else:
+        results = [_analyze_pair_task(task) for task in tasks]
+
     rows = []
     all_risk_rows = []
+    by_dataset = {}
+    for result in results:
+        by_dataset.setdefault(result["dataset"], []).append(result)
+        all_risk_rows.extend(result["risks"])
+
     summaries = {}
     for dataset, group in pairs.groupby("dataset", sort=True):
-        datasets_rows = []
-        for _, job in group.iterrows():
-            run_dir = Path(str(job["output_dir"]))
-            pair_folds = {}
-            missing = []
-            for fold in range(5):
-                values = load_fold(run_dir, fold)
-                if values is None:
-                    missing.append(fold)
-                else:
-                    pair_folds[fold] = values
-            if missing:
-                rows.append({
-                    "dataset": dataset, "field_a": job["field_a"], "field_b": job["field_b"],
-                    "status": "blocked_missing_folds", "missing_folds": ",".join(map(str, missing)),
-                    "run_dir": str(run_dir),
-                })
-                continue
-            try:
-                single_a = singles.loc[(dataset, job["field_a"])]
-                single_b = singles.loc[(dataset, job["field_b"])]
-            except KeyError:
-                rows.append({
-                    "dataset": dataset, "field_a": job["field_a"], "field_b": job["field_b"],
-                    "status": "blocked_missing_single", "run_dir": str(run_dir),
-                })
-                continue
-            fold_c = {
-                fold: cindex([row["event"] for row in values],
-                             [row["time"] for row in values],
-                             [row["risk"] for row in values])
-                for fold, values in pair_folds.items()
-            }
-            pair_mean = float(np.mean(list(fold_c.values())))
-            ci_low, ci_high, invalid = bootstrap_mean_c(pair_folds, n_boot, seed=0)
-            run_a = Path(str(single_a["run_dir"]))
-            run_b = Path(str(single_b["run_dir"]))
-            single_a_folds = {fold: load_fold(run_a, fold) for fold in range(5)}
-            single_b_folds = {fold: load_fold(run_b, fold) for fold in range(5)}
-            if any(value is None for value in single_a_folds.values()) or \
-                    any(value is None for value in single_b_folds.values()):
-                rows.append({
-                    "dataset": dataset, "field_a": job["field_a"], "field_b": job["field_b"],
-                    "status": "blocked_missing_single_folds", "run_dir": str(run_dir),
-                })
-                continue
-            delta_b_low, delta_b_high, delta_b_invalid = _bootstrap_delta(
-                pair_folds, single_a_folds, n_boot, seed=0)
-            delta_a_low, delta_a_high, delta_a_invalid = _bootstrap_delta(
-                pair_folds, single_b_folds, n_boot, seed=0)
-            delta_b = pair_mean - float(single_a["mean_c"])
-            delta_a = pair_mean - float(single_b["mean_c"])
-            row = {
-                "dataset": dataset,
-                "field_a": job["field_a"],
-                "field_b": job["field_b"],
-                "category_a": single_a.get("category", ""),
-                "category_b": single_b.get("category", ""),
-                "n_patients": single_a.get("n_patients", ""),
-                "events": single_a.get("events", ""),
-                **{f"fold_{fold}_c": fold_c[fold] for fold in range(5)},
-                "mean_c": pair_mean,
-                "ci_low": ci_low,
-                "ci_high": ci_high,
-                "bootstrap_invalid": invalid,
-                "status": status_of(ci_low, ci_high),
-                "single_a_mean_c": float(single_a["mean_c"]),
-                "single_a_ci_low": float(single_a["ci_low"]),
-                "single_a_ci_high": float(single_a["ci_high"]),
-                "single_b_mean_c": float(single_b["mean_c"]),
-                "single_b_ci_low": float(single_b["ci_low"]),
-                "single_b_ci_high": float(single_b["ci_high"]),
-                "delta_b_given_a": delta_b,
-                "delta_a_given_b": delta_a,
-                "delta_vs_best_single": pair_mean - max(
-                    float(single_a["mean_c"]), float(single_b["mean_c"])),
-                "run_dir": str(run_dir),
-                "delta_b_ci_low": delta_b_low,
-                "delta_b_ci_high": delta_b_high,
-                "delta_a_ci_low": delta_a_low,
-                "delta_a_ci_high": delta_a_high,
-                "delta_bootstrap_invalid": max(delta_a_invalid, delta_b_invalid),
-            }
-            rows.append(row)
-            datasets_rows.append(row)
-            for fold, values in pair_folds.items():
-                for patient in values:
-                    all_risk_rows.append({
-                        "dataset": dataset,
-                        "run_name": job["run_name"],
-                        "fold": fold,
-                        "patient_id": patient["patient_id"],
-                        "time": patient["time"],
-                        "event": int(patient["event"]),
-                        "risk": patient["risk"],
-                    })
+        datasets_rows = [result["row"] for result in
+                         sorted(by_dataset.get(dataset, []), key=lambda item: item["idx"])]
+        rows.extend(datasets_rows)
         frame = pd.DataFrame(datasets_rows)
         frame.to_csv(pair_dir / f"pairs_{dataset}.csv", index=False)
         valid = frame[frame["mean_c"].notna()] if "mean_c" in frame else frame.iloc[0:0]
@@ -379,11 +412,24 @@ def main() -> int:
     a.add_argument("--out", type=Path, default=DEFAULT_OUT)
     a.add_argument("--table", type=Path, default=None)
     a.add_argument("--n-boot", type=int, default=N_BOOT)
+    a.add_argument("--datasets", type=str, default=None,
+                   help="comma-separated dataset filter; aggregate files get a _partial suffix")
+    a.add_argument("--workers", type=int, default=1,
+                   help="parallel worker processes for per-pair bootstrap")
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.out, table=args.table)
     else:
-        analyze(args.out, table=args.table, n_boot=args.n_boot)
+        datasets = ({item.strip() for item in args.datasets.split(",") if item.strip()}
+                    if args.datasets else None)
+        if datasets:
+            import re
+            tag = "_".join(sorted(re.sub(r"[^A-Za-z0-9]+", "_", item) for item in datasets))
+            basename = f"cox_pairs_partial_{tag}"
+        else:
+            basename = "cox_pairs"
+        analyze(args.out, table=args.table, n_boot=args.n_boot,
+                basename=basename, datasets=datasets, workers=args.workers)
     return 0
 
 

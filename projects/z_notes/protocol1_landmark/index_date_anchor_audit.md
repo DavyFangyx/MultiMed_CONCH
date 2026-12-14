@@ -2,7 +2,7 @@
 
 > **地位**：本文是本目录 [`time_axis.md`](time_axis.md) §2.1（轴锚点）的全库审计依据；权威口径以 time_axis.md 为准。审计结论已生效（唯一时间轴成立、SKCM 反例已知）。**落地状态（2026-09-30）**：末尾检查 1（枚举分布）、2（缺键打标）、3（day-0 一致性）已在 `src/time_stats.py::build_index_date_stats` 落地，产物 `rawdata_stats/{dataset}/index_date_stats.csv` + `index_date_flagged.csv` + `_shared/index_date_stats_all.csv`；检查 4（原发诊断平移）、5（换非 TCGA 项目先跑此表）仍是待办。
 
-对照 [time_axis.md](time_axis.md) 和 [raw_json](../ClinicDatasets/gdc_clinical/raw_json)。
+对照 [time_axis.md](time_axis.md) 和 [raw_json](../../ClinicDatasets/gdc_clinical/raw_json)。
 问题不是 CHOL 里有没有写成 Diagnosis，而是 landmark 的第 0 天对每个 case 是否真是同一件事。当前实现没有读 index_date，CHOL 的数据巧合不能当默认。
 
 ## 结论
@@ -19,11 +19,11 @@
 真正被 CHOL 掩盖的，不是“取值不是 Diagnosis”，而是 **Diagnosis 这个词也不等于原发诊断日**。SKCM 470 例全部 index_date=Diagnosis，但 diagnosis_is_primary_disease=true 的对象只有 118 例 days_to_diagnosis=0；其余 338 例的“研究疾病”钉在 Progression / metastasis 上，原发皮肤病灶反而在第 0 天。t_record 按 days_to_* 原样使用时，第 0 天对 SKCM 多数患者是转移/进展诊断，不是初诊。
 
 5. 如果 landmark 概念原点必须是原发诊断日，不能假定 index_date=Diagnosis 已经够了，更不能假定 days_to_diagnosis=0 的那个对象就是 diagnosis_is_primary_disease。需要显式选锚点对象，再用该对象的 days_to_diagnosis 做一次整轴平移。当前 33 份文件里，这个平移量几乎只在 SKCM 非零。
-6. [time_stats.py](../src/time_stats.py) 完全不读 index_date，直接把各对象自己的 days_to_* 当 t_record。在现有 TCGA 数据上，这等价于“信任 GDC 已经把轴挂在 Diagnosis 上”，但没有校验，也没有记录。换癌种或换 GDC 导出后会静默错位。
+6. [time_stats.py](../../src/time_stats.py) 完全不读 index_date，直接把各对象自己的 days_to_* 当 t_record。在现有 TCGA 数据上，这等价于“信任 GDC 已经把轴挂在 Diagnosis 上”，但没有校验，也没有记录。换癌种或换 GDC 导出后会静默错位。
 
 ## 词典
 
-来源：[gdc_clinical_dictionary.csv](../ClinicDatasets/gdc_clinical/field_tables/gdc_clinical_dictionary.csv)。
+来源：[gdc_clinical_dictionary.csv](../../ClinicDatasets/gdc_clinical/field_tables/gdc_clinical_dictionary.csv)。
 
 | 字段 | 实体 | 含义 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@
 | age_at_index | demographic | 患者在锚点日的年龄 |
 | days_to_last_follow_up | diagnosis | 词典写的是相对 initial pathologic diagnosis，和其他 days_to_* 的口径不一致 |
 
-下载端 [gdc_clinical_batch.py](../ClinicDatasets/gdc_clinical_batch.py) 已经把 index_date 放进 clinical JSON 字段列表，缺值不是下载漏字段，是 GDC 该 case 没给。
+下载端 [gdc_clinical_batch.py](../../ClinicDatasets/gdc_clinical_batch.py) 已经把 index_date 放进 clinical JSON 字段列表，缺值不是下载漏字段，是 GDC 该 case 没给。
 
 Field Bank 的 R1 会丢掉 index_date，所以它不能靠筛后字段表回溯，必须在 raw JSON / time_stats 阶段核。
 

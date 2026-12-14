@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test_4 四档对照汇总表（报告值 / 去泄露值 / 可达值 / 原始可达值）——纯汇总，无训练。
 
-口径(bank-only;臂语义见 z_notes/experiment_list/arm_registry.md):
+口径(bank-only;臂语义见 z_notes/backup/experiment_list/arm_registry.md):
   - 档 1 报告值   = paper_raw/{dataset}[gdc]/cindex.csv 的 work_raw_{work}_{ds} 行
                     (work × raw,field bank raw 切片,已重建)
   - 档 2 去泄露值 = paper_lm0/{dataset}[gdc]/cindex.csv 的 work_lm0_{work}_{ds} 行(work × lm0)

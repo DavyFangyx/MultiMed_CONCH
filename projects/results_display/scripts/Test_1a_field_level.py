@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test_1a 单字段泄露对照（时间轴链动机 + Test_2b 机制解释）。
 
-规格：z_notes/Test_series_spec.md §5bis；范围：执行日志 R13（label 患者集有效事件 >= 100 的主集，n_event_label 口径）。
+旧Test_1a结果展示；下文历史主集范围不作为当前32癌种实验的准入条件。
 本步纯分析，**不新增训练**。
 
 两臂（同患者集，唯一差异 = 取值 mask 状态）：
@@ -34,7 +34,7 @@ landmark-first 字段准入（规格 §5bis.1，2026-10-05）：
     被排除字段单独出 Appx_excluded_fields.csv；Appx_field_delta.csv 仍含全部行。
 
 输出（默认 results_display/Exp04_time/time02_single_field/；gitignore 产物，不入库）：
-  文件角色前缀（z_notes/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
+  文件角色前缀（z_notes/backup/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
   Appx_ = 附录（明细/主表补充）、Raw_ = 原始矩阵、Meta_ = 元数据与审计；本目录平铺，无子目录。
   Main_mask_group_delta.png      Δc 分组（取值未改动 = 噪声本底 vs 被 mask 改动）——唯一主结论
   Main_mask_group_density.png    Δc 分组密度直方图（新头条「两座山+噪声走廊」；旧点图保留）

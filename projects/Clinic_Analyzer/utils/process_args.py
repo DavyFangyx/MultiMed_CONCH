@@ -63,6 +63,10 @@ def _process_args(argv=None):
                         help='JSON mapping fold -> logical field list for training-side one-hot')
     parser.add_argument('--field_idx', type=str, default=None,
                         help='Comma-separated column indices selecting bank rows (train-time indexing; absent = use all rows)')
+    parser.add_argument('--group_fields', type=str, default=None,
+                        help='Comma-separated logical group names whose semantic readout columns are appended to the input')
+    parser.add_argument('--include_group_readout', action='store_true', default=False,
+                        help='Append all non-pending semantic readout group columns declared by the bank')
     parser.add_argument('--gene_dir', type=str, default=None, help='Path to dir with gene foundation model embedding')
     parser.add_argument('--clinical_file', type=str, default=None, help='Path to study clinical CSV')
 
@@ -84,7 +88,7 @@ def _process_args(argv=None):
 
     parser.add_argument('--max_epochs', type=int, default=12, help='maximum number of epochs to train (unified 12, 2026-10-09; on-disk only, Clinic_Analyzer not in repo)')
     parser.add_argument('--lr', type=float, default=0.0005, help='learning rate (default: 0.0005)')
-    parser.add_argument('--seed', type=int, default=1, help='random seed for reproducible experiment (default: 1)')
+    parser.add_argument('--seed', type=int, default=0, help='random seed for reproducible experiment (default: 0, formal clinical protocol)')
     parser.add_argument('--opt', type=str, default='radam', help='Optimizer')
     parser.add_argument('--reg_type', type=str, default='L2', help='regularization type [None, L1, L2]')
     parser.add_argument('--weighted_sample', action='store_true', default=False, help='enable weighted sampling')
@@ -132,8 +136,9 @@ def _process_args(argv=None):
     parser.add_argument('--save_best_from_epoch', type=int, default=10,
                         help='first epoch at which the best val checkpoint may be taken')
     parser.add_argument('--fixed_final_epoch', action='store_true', default=False,
-                        help='new protocol: train all max_epochs, keep the final epoch checkpoint, '
-                             'and never select/prune by outer val/test C')
+                        help='retired: rejected by the formal clinical entry. The formal protocol '
+                             'uses whole-cohort bins, legacy train+val+test censoring reference, '
+                             'best-val checkpoint selection and epoch-wise cox_surv')
     parser.add_argument('--cox_max_iter', type=int, default=1000,
                         help='clinic Cox L-BFGS iteration protection (not an epoch count)')
     parser.add_argument('--cox_grad_tol', type=float, default=1e-6,
@@ -143,12 +148,18 @@ def _process_args(argv=None):
 
     args = parser.parse_args(argv)
     args.train_use_type = [item.strip() for item in args.train_use_type.split(',') if item.strip()]
+    if args.fixed_final_epoch:
+        raise ValueError(
+            "--fixed_final_epoch is retired. The formal clinical protocol uses "
+            "whole-cohort bins fitted once and shared by all folds, the legacy "
+            "train+val+test censoring reference, best-val checkpoint selection "
+            "(save_best_from_epoch=10, max_epochs=12, seed=0), and epoch-wise "
+            "cox_surv without L-BFGS. Remove the flag from this entry."
+        )
     if args.modality == 'clinic_cox':
+        # Cox uses the same epoch-wise training flow as the other clinical
+        # models; only the loss differs.
         args.bag_loss = 'cox_surv'
-        # Clinic Cox is a convex linear-risk fit, not a 12-epoch neural arm.
-        # Select the fixed-final/ convergence path even when the caller omits
-        # the explicit neural-protocol flag.
-        args.fixed_final_epoch = True
 
     inferred_paths = infer_standard_paths(
         args.study,

@@ -89,11 +89,11 @@
 ### 2.1 字段统计
 
 - `timepoint_category`：diagnoses 对象本身 0/18,839——该字段只出现在诊断下面的嵌套对象里（treatments 4,497、pathology_details 249，合计 4,746 次）。
-- 既往史证据来自 `classification_of_tumor` 与 `diagnosis_is_primary_disease`，不是天数（既往诊断的 `age_at_diagnosis` 常为 null、无 `days_to_diagnosis`）。
+- 既往史证据来自 `classification_of_tumor` 的显式 `Prior primary`，不是天数（既往诊断的 `age_at_diagnosis` 常为 null、无 `days_to_diagnosis`）。`diagnosis_is_primary_disease = false` 是“本研究重点疾病”归属标记（词典定义为 the primary focus of the study），只表示非研究主病，可涵盖 Synchronous / Subsequent primary、metastasis、recurrence、Progression，**不能单独推出既往史**（2026-12-08 修正）。
 
 ### 2.2 `t_lo` 判据
 
-- **既往史定点**：父诊断满足 `diagnosis_is_primary_disease = false` 或 `classification_of_tumor = "Prior primary"` 时，其下全部对象（含 treatments、pathology_details）一律 `t_record = (0, 0]`（论证见 2.4）。
+- **既往史定点**：父诊断显式 `classification_of_tumor = "Prior primary"` 时，其下对象默认 `t_record = (0, 0]`（论证见 2.4）。但嵌套 treatment 若自身 `days_to_treatment_start/end` 明确为正，属“未来事件 vs 既往史标签”矛盾，不归零，按实际时间定位并单列待裁定；`timepoint_category = prior to diagnosis` 与正 start/end 同时出现同理。`diagnosis_is_primary_disease = false` 本身不再触发定点；非主病记录（同步/后续原发、转移、复发、进展等）按实际 `days_to_*` 定位，已知未来事件不得归零（2026-12-08 修正）。
 - **其余**：`t_lo = days_to_diagnosis`。
 - **无天数**：`unlocated`。
 
@@ -107,9 +107,9 @@ TH1b / TH2；既往史定点 `t_hi = 0`。
 - 记录时间定点：`t_record = (0, 0]`，即基线病史采集。
 - 成立条件：主诊断上存在 `prior_malignancy = "yes"`（有 `prior_treatment` 更佳）作同源佐证。
 
-论证（Q1）：`diagnosis_is_primary_disease = false` 意味着这条诊断不是本次入组的主病，而是患者过去得过的另一种癌。这些既往癌的信息不是当年治疗时实时录入的，而是本次入组基线问诊时患者口述、再填入 CRF。所以定位的对象不是"那个癌什么时候发生"（该时间点往往不可知），而是"这条记录什么时候被写下"——答案就是基线问诊那一刻，即第 0 天。
+论证（Q1，2026-12-08 修正）：`classification_of_tumor = "Prior primary"` 表示该诊断是本次入组前已存在的既往原发癌。这些既往癌的信息不是当年治疗时实时录入的，而是本次入组基线问诊时患者口述、再填入 CRF。所以定位的对象不是“那个癌什么时候发生”（该时间点往往不可知），而是“这条记录什么时候被写下”——答案就是基线问诊那一刻，即第 0 天。旧论证把 `diagnosis_is_primary_disease = false` 同样当作既往史，但该标记只表示非本次研究主病，还包括同步原发、后续原发、转移、复发与进展；把这类记录一并定点到 (0,0] 会使真实未来事件（如 day59/648/885）通过 T0 landmark。现行实现只在显式 `Prior primary` 时定点，其余按实际天数定位。
 
-这是全部类别中唯一可收敛为点的情形，其成立不依赖假设 A1，因为定位对象是问诊行为而非临床事件。
+这是全部类别中唯一可收敛为点的情形，其成立不依赖假设 A1，因为定位对象是问诊行为而非临床事件。若 `classification_of_tumor = "Prior primary"` 与正 `days_to_diagnosis` 同时出现，属证据矛盾，不硬归零，按实际天数定位并单列待裁定。
 
 ### 2.5 实例
 
@@ -291,7 +291,7 @@ GDC 模型上 `molecular_test` / `other_clinical_attribute` 必须挂在 follow_
 
 | 类别 | 计数 | P1 型（index 诊断作于切除／取材标本） | P2 型（活检确诊、手术在后） |
 | --- | --- | --- | --- |
-| Initial Diagnosis | 6,655 | `t_hi = 0 + Δ_lab` | 同左（锚点是诊断日，与手术无关） |
+| Initial Diagnosis | 6,655 | `t_hi = 0` | 同左（锚点是诊断日，与手术无关；按诊断期基线可用近似） |
 | Sample Procurement | 3,781 | `t_hi = 0` | `t_hi` = 取材日，须连接 biospecimen 实体 |
 | Preoperative | 3,583 | `t_hi = 0` | `t_hi` = 手术日；无手术天数则 `unlocated` |
 | Prior to Treatment | 60 | `t_hi` = 全案最早 `days_to_treatment_start` | 同左 |
@@ -301,12 +301,12 @@ GDC 模型上 `molecular_test` / `other_clinical_attribute` 必须挂在 follow_
 
 ### 6.3 特殊情形：Δ_lab 的适用场合
 
-`Initial Diagnosis` 下的 IHC 与突变检测（`AB-2810` 的 MPO、CD33、HLA-DR、IDH1、NPM1、FLT3）有实验室周转期，结果严格晚于第 0 天。`L >= 30` 时可忽略；做 `L = 0` 或极短 landmark 时须开启该参数。
+`Initial Diagnosis` 下的 IHC 与突变检测（`AB-2810` 的 MPO、CD33、HLA-DR、IDH1、NPM1、FLT3）在实验室周转上可能晚于第 0 天，但本研究已直接裁定把无精确天数、`timepoint_category = Initial Diagnosis` 的检测结果作为**诊断期基线信息可用**的近似：缺 `days_to_test` 时按 `t_hi = 0` 处理，`Δ_lab` 维持 0，不再要求为 `L = 0` 或极短 landmark 开启周转参数；这是已定的基线可用性假设，不是“结果发生日真实 <= 0”的证明，若未来另做结果即时可用/周转期研究再单独定义周转参数与敏感性，本轮不扩实验。显式 `days_to_test > 0` 仍先按实际天数门控，不被类别覆盖为 0；Sample Procurement / Preoperative / Prior to Treatment 仍按 §6.2 原锚点与 P1／P2 条件，其余无类别或无法定位的对象不补日期。
 
 ### 6.4 实例
 
 - `AB-2810` Sample Procurement 血象／骨髓象 ×15 → `(-∞, 0]` bounded（LAML 属 P1）
-- `AB-2810` Initial Diagnosis IHC／突变 ×8 → `(-∞, 0+Δ_lab]` bounded
+- `AB-2810` Initial Diagnosis IHC／突变 ×8 → `(-∞, 0]` bounded（诊断期基线可用近似）
 - `2G-AAFY` 术前 LDH（`days_to_test = -3`）→ `[-3, TH1b]` bounded
 - `2G-AAFY` 术后 AFP（`days_to_test = 11`）→ `[11, TH1b]` bounded
 - `YU-A94M` 术前 AFP／LDH／hCG（`days_to_test = 0`）→ `[0, 0]` point
@@ -427,7 +427,7 @@ A2 是 TH1b 存在的开关，关闭之后原 TH1b 退 TH2。
 | DS-A1OC | 既往乳腺癌下 2 条 | `(0, 0]` | point | §2 |
 | AB-2810 | 随访 ×2（均 31 天，Follow-up + Last Contact） | `[31, 31]` | point | §5 F-merge |
 | AB-2810 | Sample Procurement 血象／骨髓象 ×15 | `(-∞, 0]` | bounded | §6，LAML 属 P1 |
-| AB-2810 | Initial Diagnosis IHC／突变 ×8 | `(-∞, 0+Δ_lab]` | bounded | §6 |
+| AB-2810 | Initial Diagnosis IHC／突变 ×8 | `(-∞, 0]` | bounded | §6，诊断期基线可用近似 |
 | 2G-AAFY | 术前 LDH（`days_to_test = -3`） | `[-3, TH1b]` | bounded | §6 |
 | 2G-AAFY | 术后 AFP（`days_to_test = 11`） | `[11, TH1b]` | bounded | §6 |
 | YU-A94M | 随访 333／431／493／564 | 各自 point | point | §5 |

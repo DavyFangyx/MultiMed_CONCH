@@ -148,12 +148,22 @@ def resolve_field_indices(clinic_dir, field_template=None, field_greedy=None, fi
         )
     index = json.loads(index_path.read_text(encoding="utf-8"))
     bank_fields = [str(f) for f in index["fields"]]
+    if field_onehot and str(index.get("encoding")) == "prompt":
+        raise ValueError(
+            "prompt banks do not support --onehot_fields; use --field_template "
+            "or a resolved --field_idx so the exact R/V physical rows are selected")
     from discovery.candidate_pool import validate_inventory_bank
 
     bank_info = validate_inventory_bank(index)
+    readout_fields: set[str] = set()
+    readout_categories: dict[str, str] = {}
     if bank_info["status"] == "inventory_bank":
         pool_fields = [str(field) for field in bank_info["pool_fields"]]
-        extra = [field for field in bank_fields if field not in pool_fields]
+        readout_fields = {str(field) for field in (bank_info.get("readout_fields") or [])}
+        readout_categories = {str(field): str(value)
+                              for field, value in (bank_info.get("readout_categories") or {}).items()}
+        extra = [field for field in bank_fields
+                 if field not in pool_fields and field not in readout_fields]
         if extra:
             raise ValueError(f"inventory bank contains fields outside its accepted pool: {extra[:10]}")
         if not index.get("subset_idx") and bank_fields != pool_fields:
@@ -162,21 +172,50 @@ def resolve_field_indices(clinic_dir, field_template=None, field_greedy=None, fi
                 "accepted inventory (partial banks must be materialized as subsets)"
             )
     fp = None
+
+    def _enforce_bank_fields(fields):
+        scalar_fields = [field for field in fields if field not in readout_fields]
+        enforce_field_policy(scalar_fields, allow_management=allow_management_fields)
+        allowed = {"D", "P"} | ({"M"} if allow_management_fields else set())
+        bad = [field for field in fields
+               if field in readout_fields and readout_categories.get(field) not in allowed]
+        if bad:
+            raise ValueError(
+                f"readout columns outside the allowed categories {sorted(allowed)}: {bad[:10]}")
+
     if field_onehot:
         wanted = json.loads(field_onehot) if isinstance(field_onehot, str) else list(field_onehot)
         wanted_set = {str(field) for field in wanted}
-        missing = sorted(wanted_set - set(bank_fields))
+        meta = index.get("semantic_readout") or {}
+        readout_ids: list[str] = []
+        if meta:
+            from common.paths import PROJECT_ROOT
+            readout_path = Path(str(meta.get("index") or ""))
+            if not readout_path.is_absolute():
+                readout_path = PROJECT_ROOT / readout_path
+            readout_index = json.loads(readout_path.read_text(encoding="utf-8"))
+            readout_ids = [str(column["id"]) for column in readout_index.get("columns") or []]
+        # Full-cohort catalogue: a semantic-readout column may be absent from
+        # this fold's train-fitted bank but is still a declared logical column.
+        # dataset_survival validates it against the full catalogue; scalar
+        # bank fields still fail closed.
+        readout_like = [field for field in wanted
+                        if "::" in str(field) and str(field) not in readout_ids]
+        missing = sorted(wanted_set - set(bank_fields) - set(readout_ids)
+                         - set(readout_like))
         if missing:
             raise ValueError(f"one-hot fields absent from bank: {missing}")
-        wanted = [field for field in bank_fields if field in wanted_set]
-        enforce_field_policy(wanted, allow_management=allow_management_fields)
-        return None, wanted, fp
+        scalar_wanted = [field for field in bank_fields if field in wanted_set]
+        readout_wanted = ([field for field in readout_ids if field in wanted_set]
+                          + readout_like)
+        enforce_field_policy(scalar_wanted, allow_management=allow_management_fields)
+        return None, scalar_wanted + readout_wanted, fp
     if not field_template and not field_greedy and not field_full and not field_joint:
-        enforce_field_policy(bank_fields, allow_management=allow_management_fields)
+        _enforce_bank_fields(bank_fields)
         return None, bank_fields, fp
     if field_joint:
         fields = [str(f) for f in bank_fields]
-        enforce_field_policy(fields, allow_management=allow_management_fields)
+        _enforce_bank_fields(fields)
         return None, fields, fp
     if field_full:
         wanted = [str(f) for f in bank_fields]
@@ -192,7 +231,7 @@ def resolve_field_indices(clinic_dir, field_template=None, field_greedy=None, fi
             f"missing {len(missing)} fields: {missing}"
         )
     keep = list(wanted)
-    enforce_field_policy(keep, allow_management=allow_management_fields)
+    _enforce_bank_fields(keep)
     from discovery.inventory_bank import physical_rows
 
     idx = physical_rows(index, keep)
@@ -208,9 +247,13 @@ def write_field_resolution(results_dir, *, indices, fields, field_template, fiel
             {
                 "field_idx": list(indices or []),
                 "fields": list(fields or []),
-                "field_categories": enforce_field_policy(
-                    list(fields or []), allow_management=allow_management_fields
-                ) if fields else {},
+                "field_categories": {
+                    **enforce_field_policy(
+                        [field for field in (fields or []) if "::" not in field],
+                        allow_management=allow_management_fields,
+                    ),
+                    **{field: "semantic_readout" for field in (fields or []) if "::" in field},
+                } if fields else {},
                 "field_policy": "research_diagnostic_allow_management" if allow_management_fields else "formal_dp_only",
                 "field_template": field_template,
                 "field_greedy": field_greedy,
@@ -315,7 +358,10 @@ def run_one(
         type_of_pathway=args.type_of_path,
         modality=args.modality,
         gene_dir=args.gene_dir,
-        fold_internal_binning=bool(getattr(args, "fixed_final_epoch", False)),
+        # Formal clinical protocol: whole-cohort bins are fitted once in the
+        # factory and shared by all five folds.  Fold-internal bins remain a
+        # historical helper only; no standard entry enables them.
+        fold_internal_binning=False,
     )
     _write_filter_log(args)
     main(args)

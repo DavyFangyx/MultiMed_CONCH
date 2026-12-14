@@ -97,7 +97,52 @@ def _make_bin_factory(tmp_path: Path):
     return factory
 
 
-def test_fold_binning_ignores_heldout_time(tmp_path: Path) -> None:
+def test_global_binning_uses_full_label_min_max_and_uncensored_qcut(tmp_path: Path) -> None:
+    import numpy as np
+    import pandas as pd
+
+    factory = _make_bin_factory(tmp_path)
+    uncensored_df = factory.patients_df[factory.patients_df["censorship"] < 1]
+    factory._discretize_survival_months(1e-6, uncensored_df)
+
+    bins = np.asarray(factory.bins, dtype=float)
+    assert bins[0] == pytest.approx(1.0 - 1e-6)
+    assert bins[-1] == pytest.approx(7.0 + 1e-6)
+    _, expected = pd.qcut(
+        uncensored_df["survival_months"], q=factory.n_bins, retbins=True, labels=False
+    )
+    assert np.allclose(bins[1:-1], np.asarray(expected, dtype=float)[1:-1])
+
+
+def test_fixed_final_epoch_is_rejected_by_formal_entry() -> None:
+    from utils.process_args import _process_args
+
+    with pytest.raises(ValueError, match="fixed_final_epoch is retired"):
+        _process_args(["--fixed_final_epoch"])
+
+
+def test_step_rejects_fixed_final_epoch() -> None:
+    from utils.core_utils import _step
+
+    args = SimpleNamespace(fixed_final_epoch=True)
+    with pytest.raises(ValueError, match="fixed_final_epoch is retired"):
+        _step(0, args, None, None, None, None, None, None, None)
+
+
+def test_clinic_cox_defaults_to_epoch_protocol_not_fixed() -> None:
+    from utils.process_args import _process_args
+
+    args = _process_args(["--modality", "clinic_cox", "--study", "tcga_hnsc"])
+    assert args.fixed_final_epoch is False
+    assert args.bag_loss == "cox_surv"
+    assert args.max_epochs == 12
+    assert args.seed == 0
+    assert args.save_best_from_epoch == 10
+
+
+def test_historical_fold_binning_helper_ignores_heldout_time(tmp_path: Path) -> None:
+    # Historical helper coverage only: the formal clinical entry now always
+    # uses whole-cohort bins and never sets fold_internal_binning=True.
     import numpy as np
     import pandas as pd
 
@@ -142,7 +187,9 @@ def test_fold_binning_rejects_invalid_training_times(tmp_path: Path) -> None:
         factory._fit_fold_bins(all_splits, 0, SimpleNamespace(results_dir=str(tmp_path)))
 
 
-def test_extract_survival_metadata_train_only() -> None:
+def test_historical_train_only_metadata_helper() -> None:
+    # Historical helper coverage only: the formal _step path always uses the
+    # legacy train+val+test censoring reference.
     import numpy as np
     import pandas as pd
     from types import SimpleNamespace

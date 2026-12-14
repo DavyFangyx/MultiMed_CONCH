@@ -1,6 +1,6 @@
 """Test_3 共享口径测试：主集读取（不硬编码）/ 方案绑定 / 路径与命名。
 
-口径：z_notes/Test_series_spec.md §2.4（绑定）、§7（Test_3 产物）、§12 R13
+旧Test_3兼容行为：方案绑定、产物路径与历史主集读取；当前实验设计见experiments。
 （本轮仅 OS 癌种，主集 = OS label 患者集有效事件 >= 100）。
 """
 from __future__ import annotations

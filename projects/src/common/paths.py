@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = PROJECT_ROOT.parent
 WORKSPACE_ROOT = REPO_ROOT.parent
 
-VALID_ENCODINGS = ("prompt", "onehot")
+VALID_ENCODINGS = ("prompt", "onehot", "ordinary")
 # landmark 字段线两模式(互斥,各有产物目录;2026-10-08 用户拍板,2026-10-12 static_only 删除——无消费者):
 #   1. landmark_{0,365,730}:数值 landmark,要件① t_hi<=T 裁剪;产物 outputs/{ds}/field_bank/{enc}/landmark_{T}/
 #   2. no_mask            :landmark off,不裁剪,diagnoses/follow_ups 全量 raw 取值
@@ -60,7 +60,7 @@ def conda_env_python(env_name: str, override_var: str) -> Path:
     return candidate if candidate.is_file() else current_python
 
 
-# ---- Test 系列命名公约(z_notes/experiment_list/naming_convention.md) ----
+# ---- Test 系列命名公约(z_notes/backup/experiment_list/naming_convention.md) ----
 # 主键 = Test 编号;三处目录(configs/results/results_display)同名对应。
 # 旧名目录(univariate/A_manual/leak_audit/E2_selection)已随物理迁移全部消失,
 # 2026-10-05 起不再保留目录回退映射;旧路径字面量改写(LEGACY_TO_TEST_RESULTS)仍保留,

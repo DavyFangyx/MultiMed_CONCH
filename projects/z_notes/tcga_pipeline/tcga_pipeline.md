@@ -1,16 +1,20 @@
+> **历史材料**（2026-12-14整理）：下文Test编号、旧主集、筛选阈值、编码和命令仅用于对应旧结果追溯，不是当前执行规范。当前字段处理见[Main管线说明](../../results/main_pipeline_reconnect_20261212/Main_管线改造与验收.md)，研究设计见[实验执行清单](../../experiments/实验执行清单.md)，训练与评估见[当前协议](../protocol_sum.md)。不要按下文命令重建当前标签、split或队列。
+
 # TCGA 数据集处理 pipeline(执行层地图)
+
+本页保留旧筛选与 prompt 编码执行地图。2026-12-11 字段研究的 one-hot／ordinary 主管线以[字段主管线定义](field_main_pipeline.md)为准；下文旧主集数量、R3/R4/R5 删除及 prompt 主线不作为新主管线的操作顺序。
 
 **规则权威 = 协议层**(总纲 `z_notes/protocol_sum.md`):规则0 队列与患者筛选
 `z_notes/protocol0_cohort_selection/cohort_rules.md`、规则1 landmark/时间轴 `z_notes/protocol1_landmark/time_axis.md`、
-规则2 字段处理 `z_notes/protocol2_field_processing/field_filter.md`;实验口径以 `z_notes/Test_series_spec.md` 为准;
-执行历史见 `z_notes/Test_series_execution_log.md`。本文只是执行层的一页地图,冲突时以协议层与 spec 为准。
+规则2字段处理`z_notes/protocol2_field_processing/field_filter.md`；当前通用训练评估以`z_notes/protocol3_evaluation/evaluation.md`为准，当前实验配置见`experiments/`；本页其余步骤保留旧执行地图。
+本文保留旧执行地图；当前处理流程和协议调用见字段管线Main及规则0／1／2／3，不再要求读取旧执行日志。
 
 ## 规则引用(口径不再在本页重复)
 
-- **规则0 队列与患者筛选**(gt≤0 全局剔除 → label 患者集 → 数据集分档协议四档 14 主集)→ [`../protocol0_cohort_selection/cohort_rules.md`](../protocol0_cohort_selection/cohort_rules.md)
+- **规则0 队列与患者筛选**（当前B：32癌种、24 OS／8 PFI及固定患者；下文旧四档/14主集仅作历史说明）→ [`../protocol0_cohort_selection/cohort_rules.md`](../protocol0_cohort_selection/cohort_rules.md)
 - **规则1 landmark 三要件 / t_record 判据 / mask 语义** → [`../protocol1_landmark/time_axis.md`](../protocol1_landmark/time_axis.md)
-- **规则2 字段处理(R0–R6 筛选 / 编码基座)** → [`../protocol2_field_processing/field_filter.md`](../protocol2_field_processing/field_filter.md)
-- **评估口径**(5 折 `cv_c_mean`、seed 0、不伪造独立测试集)仍以 `z_notes/Test_series_spec.md` §2 为准(待迁入协议层,见总纲待办)。
+- **规则2 字段处理（当前规则与用途池；R0–R6 为历史说明）** → [`../protocol2_field_processing/field_filter.md`](../protocol2_field_processing/field_filter.md)
+- **训练与评估**：见[规则3：训练与评估](../protocol3_evaluation/evaluation.md)，该节已更新旧临床训练协议与分层配对统计；旧“待迁入”不再作为现行待办。
 - **验收惯例**:同输入重跑 diff=0;抽查手算一致;产物目录 `results_display/**`、`rawdata_stats/**` 被 gitignore 留磁盘。
 
 ## 各阶段速查

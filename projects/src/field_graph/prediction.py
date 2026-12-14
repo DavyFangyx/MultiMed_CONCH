@@ -1180,6 +1180,153 @@ def encode_snapshot_features(snapshot: Mapping[str, Any], checkpoint: str | None
     return result
 
 
+def encode_prompt_sentences(sentences: Sequence[str], *, checkpoint: str | None = None,
+                            batch_size: int = 64, device: str = "cpu"
+                            ) -> tuple[dict[str, list[float]], dict[str, int], str, str]:
+    """Encode unique CONCH prompt sentences with an explicit length guard.
+
+    The local CONCH tokenizer has no usable ``model_max_length`` (it is about
+    1e30) and the text encoder has a 128-position context with an internal CLS
+    slot, so a prompt may carry at most 127 tokens including special tokens.
+    Longer sentences raise instead of being silently truncated.
+
+    Encoding uses the official CONCH layout: every sentence is padded to 127
+    tokens and one final placeholder is appended; ``encode_text`` is called
+    with ``embed_cls=True`` so it drops that placeholder and appends the CLS
+    embedding at the fixed position 127.  The CLS positional embedding is
+    therefore independent of the batch's maximum sentence length.  Dynamic
+    padding with ``embed_cls=False`` would move the CLS token and make the same
+    sentence drift across batches.
+    """
+    import torch
+    from pathlib import Path
+    from discovery.field_bank import _lazy_import_conch
+    from common.paths import DEFAULT_CKPT
+
+    unique = sorted({str(sentence) for sentence in sentences})
+    if not unique:
+        return {}, {}, str(checkpoint or ""), str(device)
+    torch_mod, create_model, tokenizer_factory = _lazy_import_conch()
+    ckpt = Path(checkpoint or DEFAULT_CKPT)
+    if not ckpt.is_file():
+        raise FileNotFoundError(str(ckpt))
+    tokenizer = tokenizer_factory()
+    lengths: dict[str, int] = {}
+    for sentence in unique:
+        ids = tokenizer(sentence, add_special_tokens=True, truncation=False)["input_ids"]
+        if ids and isinstance(ids[0], (list, tuple)):
+            ids = ids[0]
+        lengths[sentence] = int(len(ids))
+        if lengths[sentence] > 127:
+            raise ValueError(
+                f"CONCH prompt exceeds the 127-token limit ({lengths[sentence]}): {sentence!r}")
+    encoded = tokenizer(unique, padding="max_length", max_length=127,
+                        truncation=False, add_special_tokens=True,
+                        return_tensors="pt")
+    tokens = encoded["input_ids"]
+    # One final placeholder; embed_cls=True drops it and appends CLS at the
+    # fixed position 127, matching conch.open_clip_custom.custom_tokenizer.
+    tokens = torch_mod.nn.functional.pad(
+        tokens, (0, 1), value=int(tokenizer.pad_token_id))
+    dev = torch_mod.device(device)
+    if dev.type == "cuda" and not torch_mod.cuda.is_available():
+        raise ValueError(f"requested CONCH device is unavailable: {device}")
+    model, _ = create_model(model_cfg="conch_ViT-B-16", checkpoint_path=str(ckpt))
+    model = model.to(dev).eval()
+    vectors: list[list[float]] = []
+    with torch_mod.inference_mode():
+        for start in range(0, len(unique), batch_size):
+            batch = tokens[start:start + batch_size].to(dev)
+            encoded = model.encode_text(batch, embed_cls=True)
+            encoded = encoded / encoded.norm(dim=-1, keepdim=True)
+            if not torch_mod.isfinite(encoded).all():
+                raise ValueError("CONCH produced invalid embeddings")
+            vectors.extend(encoded.detach().cpu().float().tolist())
+    return dict(zip(unique, vectors)), lengths, str(ckpt), str(dev)
+
+
+def encode_readout_prompt_features(snapshot: Mapping[str, Any], encoder: Mapping[str, Any],
+                                   patients: Sequence[str], templates: Mapping[str, Any], *,
+                                   columns: Sequence[str] | None = None,
+                                   scalar_fields: Sequence[str] | None = None,
+                                   checkpoint: str | None = None,
+                                   batch_size: int = 64, device: str = "cpu",
+                                   r_only: bool = False,
+                                   sentence_vectors: Mapping[str, Sequence[float]] | None = None,
+                                   token_lengths: Mapping[str, int] | None = None
+                                   ) -> dict[str, Any]:
+    """Encode the approved CONCH R/V sentences for readout columns.
+
+    ``snapshot`` supplies the content rows, ``encoder`` the readout index used
+    by the ordinary readout, and ``templates`` the component-level template
+    registry.  Only representation changes: the same patients, column
+    identities, three-state R states and raw V values are used, and no
+    z-scored ordinary value enters a sentence.
+    """
+    from .conch_readout import build_column_prompt_view, build_scalar_prompt_view
+
+    ids = [str(pid) for pid in patients]
+    view = build_column_prompt_view(snapshot, encoder, ids, templates, columns=columns)
+    scalar_view = None
+    if scalar_fields:
+        scalar_view = build_scalar_prompt_view(snapshot, ids, templates, fields=scalar_fields)
+    sentence_values: set[str] = set()
+    for source in (view, scalar_view):
+        if not source:
+            continue
+        for node, per_patient in source["sentences"].items():
+            if r_only and not str(node).endswith(":R"):
+                continue
+            sentence_values.update(str(value) for value in per_patient.values())
+    if sentence_vectors is None:
+        by_sentence, lengths, ckpt, resolved_device = encode_prompt_sentences(
+            sentence_values, checkpoint=checkpoint, batch_size=batch_size, device=device)
+    else:
+        by_sentence = {str(key): [float(value) for value in vector]
+                       for key, vector in sentence_vectors.items()}
+        missing_sentences = sorted(sentence_values - set(by_sentence))
+        if missing_sentences:
+            raise ValueError(
+                f"shared CONCH sentence vectors miss {len(missing_sentences)} sentences: "
+                f"{missing_sentences[:3]}")
+        lengths = {str(key): int(value) for key, value in (token_lengths or {}).items()}
+        ckpt = str(checkpoint or "")
+        resolved_device = str(device)
+    features: dict[str, dict[str, list[float]]] = {}
+    for source in (view, scalar_view):
+        if not source:
+            continue
+        for node, per_patient in source["sentences"].items():
+            if r_only and not str(node).endswith(":R"):
+                continue
+            features[node] = {pid: by_sentence[sentence] for pid, sentence in per_patient.items()}
+    fields = list(view["column_ids"])
+    if scalar_view is not None:
+        fields.extend(scalar_view["column_ids"])
+    return {
+        "features": features,
+        "patients": ids,
+        "fields": fields,
+        "prompt_view": view,
+        "scalar_prompt_view": scalar_view,
+        "token_lengths": lengths,
+        "feature_provenance": {
+            "encoder": "CONCH",
+            "real_conch": True,
+            "checkpoint": ckpt,
+            "device": resolved_device,
+            "token_limit": 127,
+            "n_sentences": len(by_sentence),
+            "max_tokens": max(lengths.values()) if lengths else 0,
+            "template_path": str(templates.get("path", "")),
+            "template_schema": str(templates.get("schema", "")),
+            "r_only": bool(r_only),
+            "readout_columns": len(view["column_ids"]),
+            "scalar_fields": len(scalar_view["column_ids"]) if scalar_view else 0,
+        },
+    }
+
+
 def _field_value_for_onehot(value: Any) -> Any:
     if isinstance(value, list):
         return "|".join(str(item) for item in value)

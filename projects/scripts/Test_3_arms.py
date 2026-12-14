@@ -1,6 +1,6 @@
 """Test_3 两臂编排(结果侧工具;F×T 口径 2026-10-13)。
 
-臂语义唯一来源 = z_notes/experiment_list/arm_registry.md:
+臂语义唯一来源 = z_notes/backup/experiment_list/arm_registry.md:
   deleak    = work × lm0 —— 方案 work_lm0_{work}_{ds}(与 Test_2b 臂 B 同一产物)
   reach     = greedy × lm0 —— 方案 greedy_lm0_{ds}(字段 = 搜索 result.json recommended_subset)
   reach_raw = greedy × raw —— 方案 greedy_raw_{ds}(同字段名单,raw bank;Test_4 档 4)

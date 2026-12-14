@@ -31,6 +31,25 @@ Clinic_Analyzer/configs/Test_*/**
 # Backup archives (audit-only rollback material, never committed)
 z_notes/backup/
 
+# Local archives and process-only history (keep current code/protocols visible)
+/_archive_*/
+/experiments/_archive_*/
+/experiments/运行命令/补充材料/
+
+# Downloaded literature and local scratch space
+/z_notes/reference/
+/z_notes/tmp/
+
+# Captured command output and runtime caches
+/*_stdout.txt
+/*_stderr.txt
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.db-shm
+*.db-wal
+
 # Large generated cohort results and verification outputs
 results_cdr_pfi/**
 _verify_dtb_zscore/results/**

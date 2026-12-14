@@ -172,22 +172,22 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         from .inventory import run_inventory
 
         if args.dataset in (None, "", "all"):
-            from common.patient_set import main_datasets_by_label_events
+            from common.patient_set import pipeline_tcga_datasets
 
-            datasets = main_datasets_by_label_events(int(config.get("label_event_threshold", 100)))
+            datasets = pipeline_tcga_datasets()
         else:
             datasets = [args.dataset]
         result = run_inventory(datasets, args.out, config)
     elif args.graph_stage == "preflight":
         if args.dataset == "all":
-            from common.patient_set import main_datasets_by_label_events
+            from common.patient_set import pipeline_tcga_datasets
             from .data import build_project_snapshot
 
             if args.inventory is None:
                 raise ValueError("building real snapshots requires --inventory; the old field_index bank is not a fallback")
             snapshots = [
                 build_project_snapshot(dataset, inventory_dir=args.inventory, pool=args.pool)
-                for dataset in main_datasets_by_label_events(100)
+                for dataset in pipeline_tcga_datasets()
             ]
             reports = [preflight(snapshot) for snapshot in snapshots]
             result = {"status": "complete" if all(r["ok"] for r in reports) else "partial", "reports": reports}

@@ -51,7 +51,7 @@ if frozenset(CDR_PFI_STUDIES) != PFI_STUDIES:
     )
 
 CDR_TSV_PATH = (
-    PROJECT_ROOT / "z_notes" / "temp" / "Liu2018_TCGA_CDR_附录" / "工作表内容" / "TCGA-CDR.tsv"
+    PROJECT_ROOT / "z_notes" / "reference" / "Liu2018_TCGA_CDR_附录" / "工作表内容" / "TCGA-CDR.tsv"
 )
 CDR_LABEL_SUBDIR = "labels_cdr_pfi"
 

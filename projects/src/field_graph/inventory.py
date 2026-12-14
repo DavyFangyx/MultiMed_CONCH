@@ -133,10 +133,13 @@ def _leaf(path: str) -> str:
     return path.replace("[]", "").split(".")[-1]
 
 
-def _split_ids(study: str) -> list[str]:
+def _split_ids(study: str, endpoint: str | None = None) -> list[str]:
+    from common.patient_set import endpoint_split_root
+
+    split_root = endpoint_split_root(endpoint) if endpoint else SPLIT_ROOT
     ids: set[str] = set()
     for index in range(5):
-        path = SPLIT_ROOT / study / f"splits_{index}.csv"
+        path = split_root / study / f"splits_{index}.csv"
         if not path.is_file():
             raise FileNotFoundError(f"missing outer split: {path}")
         for row in _read_csv(path):
@@ -147,12 +150,12 @@ def _split_ids(study: str) -> list[str]:
     return sorted(ids)
 
 
-def _label_stats(dataset: str) -> dict[str, Any]:
+def _label_stats(dataset: str, endpoint: str | None = None) -> dict[str, Any]:
     from common.patient_set import endpoint_label_path
 
-    path = endpoint_label_path(dataset, "OS", analyzer_dir=ANALYZER_DIR)
+    path = endpoint_label_path(dataset, endpoint, analyzer_dir=ANALYZER_DIR)
     if not path.is_file():
-        raise FileNotFoundError(f"OS label metadata missing: {path}")
+        raise FileNotFoundError(f"label metadata missing ({endpoint or 'OS'}): {path}")
     ids: set[str] = set()
     events: set[str] = set()
     times: dict[str, float] = {}
@@ -286,8 +289,14 @@ def _landmark_raw_values(case: dict, field_path: str, landmark_state: Any,
     This mirrors the Field Bank slot selection so R and V see the same slots.
     The untrimmed case is used separately only for masked/raw audit.
     """
-    from common.fields import extract_path_values, get_primary_diagnosis
-    from discovery.landmark import extract_from_objects, passing_family_objects, timed_family_for_field
+    from common.fields import extract_path_values
+    from discovery.landmark import (
+        extract_from_objects,
+        legacy_primary_raw_values,
+        passing_family_objects,
+        select_nearest_record,
+        timed_family_for_field,
+    )
     from discovery.longitudinal import FOLLOW_UP_FAMILIES, extract_derived_raw_values, is_derived_field
 
     if is_derived_field(field_path):
@@ -313,16 +322,18 @@ def _landmark_raw_values(case: dict, field_path: str, landmark_state: Any,
         if passed_family is not None:
             family, remainder, objects = passed_family, passed_remainder, passed_objects
 
+    if objects is not None and family in {
+            "diagnoses", "diagnoses_treatments",
+            "diagnoses_pathology_details", "follow_ups"}:
+        last_time = landmark_state.get("last_time") if isinstance(landmark_state, dict) else landmark_time
+        selection = select_nearest_record(
+            field_path, family, remainder, objects, last_time=last_time, case=case,
+        )
+        if selection["status"] in {"selected", "missing"}:
+            return selection["values"]
     raw_values = extract_from_objects(objects, remainder) if objects is not None else extract_path_values(case, field_path)
-    use_primary = family == "diagnoses" or (family is None and field_path.startswith("diagnoses[]"))
-    if use_primary:
-        diagnoses = objects if objects is not None else case.get("diagnoses", [])
-        diag_remainder = remainder if family == "diagnoses" else field_path[len("diagnoses[]"):].lstrip(".")
-        leaf = field_path.split(".")[-1].replace("[]", "")
-        if "." not in diag_remainder:
-            primary = get_primary_diagnosis(diagnoses if isinstance(diagnoses, list) else [])
-            if primary and leaf in primary:
-                return [primary.get(leaf)]
+    if objects is None:
+        return legacy_primary_raw_values(case, field_path, raw_values, family, remainder)
     return raw_values
 
 
@@ -330,6 +341,8 @@ def _availability(cases: Mapping[str, dict[str, Any]], split_ids: Sequence[str],
                   dataset_name: str) -> dict[str, dict[str, Any]]:
     from common.fields import collapse_patient_values, extract_path_values
     from discovery.landmark import resolve_landmark, timed_family_for_field
+    from field_graph.field_encoding_config import placeholder_tokens_for
+    from field_graph.shared_rv_view import part_tokens, split_parts
 
     landmarks = {
         pid: resolve_landmark(cases[pid], True, landmark_time=LANDMARK_TIME, dataset_name=dataset_name)
@@ -339,41 +352,59 @@ def _availability(cases: Mapping[str, dict[str, Any]], split_ids: Sequence[str],
 
     result: dict[str, dict[str, Any]] = {}
     for path in paths:
+        extra = placeholder_tokens_for(path)
         observed = placeholder = missing = raw_observed = 0
         raw_placeholder = raw_missing = mixed = 0
         values: list[str] = []
         composition_examples: list[str] = []
         r_states: Counter[str] = Counter()
+        shared_r_states: Counter[str] = Counter()
         family, _ = timed_family_for_field(path)
         for pid in split_ids:
-            qualified = classify_raw_values(
-                _landmark_raw_values(cases[pid], path, landmarks[pid], LANDMARK_TIME)
+            vals = _landmark_raw_values(cases[pid], path, landmarks[pid], LANDMARK_TIME)
+            qualified = classify_raw_values(vals)
+            processed = (
+                collapse_patient_values(qualified["valid_values"])
+                if qualified["state"] == "observed" else None
             )
-            r_states[r_state_token(qualified)] += 1
-            raw_full = extract_path_values(cases[pid], path)
-            raw_state = classify_raw_values(raw_full)
-            if qualified["state"] == "observed":
+            parts = split_parts(processed if processed is not None else vals)
+            real, ph_tokens, miss_seen = part_tokens(parts, extra)
+            if real:
                 observed += 1
-                collapsed = collapse_patient_values(qualified["valid_values"])
-                if collapsed is not None:
-                    values.append(str(collapsed))
-                if qualified["mixed_real_placeholder"]:
+                values.append(real[0] if len(real) == 1 else "|".join(real))
+                if ph_tokens:
                     mixed += 1
-                if qualified["composition_example"] and len(composition_examples) < 5:
-                    composition_examples.append(qualified["composition_example"])
-            elif qualified["state"] == "placeholder":
+                if ph_tokens and len(composition_examples) < 5:
+                    composition_examples.append("|".join(parts[:5]))
+                shared_state = "observed"
+            elif ph_tokens:
                 placeholder += 1
+                shared_state = "placeholder"
             else:
                 missing += 1
-            if raw_state["state"] == "observed":
+                shared_state = "missing"
+            shared_r_states[shared_state] += 1
+
+            if real:
+                r_state = "observed"
+            elif ph_tokens:
+                r_state = "|".join(sorted({str(token) for token in ph_tokens}))
+            else:
+                r_state = "missing"
+            r_states[r_state] += 1
+
+            raw_parts = split_parts(extract_path_values(cases[pid], path))
+            raw_real, raw_ph_tokens, raw_miss_seen = part_tokens(raw_parts, extra)
+            if raw_real:
                 raw_observed += 1
-            elif raw_state["state"] == "placeholder":
+            elif raw_ph_tokens:
                 raw_placeholder += 1
             else:
                 raw_missing += 1
         unique_values = sorted(set(values))
         masked = max(0, raw_observed - observed)
         r_state_frequency = dict(sorted(r_states.items()))
+        shared_r_state_frequency = dict(sorted(shared_r_states.items()))
         result[path] = {
             "observed": observed,
             "placeholder": placeholder,
@@ -388,10 +419,11 @@ def _availability(cases: Mapping[str, dict[str, Any]], split_ids: Sequence[str],
             "composition_example": "|".join(composition_examples[:5]),
             "r_state_frequency": r_state_frequency,
             "r_state_count": len(r_state_frequency),
+            "shared_r_state_frequency": shared_r_state_frequency,
             "timed_family": family or "",
             "temporal": _v_temporal_status(family, observed, masked),
             "r_temporal": _r_temporal_status(
-                observed, placeholder, missing, r_state_frequency=r_state_frequency
+                observed, placeholder, missing, r_state_frequency=shared_r_state_frequency
             ),
         }
     return result
@@ -470,12 +502,21 @@ def _old_filter_status(path: str, old: Mapping[str, Any]) -> dict[str, str]:
 
 
 def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[str, str]],
-                            groups: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+                            groups: Sequence[Mapping[str, Any]],
+                            endpoint: str | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from common.patient_set import endpoint_for_dataset
+    from .molecular_groups import (
+        PENDING_C_PATHS, SOURCE_PREFIX, inventory_group_rows,
+    )
+    from .pathology_group import COMPONENTS as PATHOLOGY_COMPONENTS, GROUP as PATHOLOGY_GROUP, pathology_inventory_rows
+    from .record_groups import SOURCE_FAMILIES, inventory_group_rows as record_inventory_rows
+
     loaded = _load_cases(dataset)
     canonical = loaded["canonical"]
     study = loaded["study"]
-    split_ids = _split_ids(study)
-    labels = _label_stats(canonical)
+    endpoint = endpoint_for_dataset(canonical, endpoint)
+    split_ids = _split_ids(study, endpoint)
+    labels = _label_stats(canonical, endpoint)
     missing_cases = sorted(set(split_ids) - set(loaded["cases"]))
     if missing_cases:
         raise ValueError(f"split patients lack raw clinical cases for {canonical}: {missing_cases[:20]}")
@@ -501,14 +542,14 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
             unique_count=counts["unique_count"],
             alias_of=mapped["alias_of"] or None,
             time_anchor=is_time_anchor_path(path),
-            r_state_frequency=counts["r_state_frequency"],
+            r_state_frequency=counts["shared_r_state_frequency"],
         )
         old_status = _old_filter_status(path, old)
         support_basis, support_n = _support_basis(
             counts["observed"], counts["placeholder"], counts["missing"], counts["unique_count"],
-            r_state_frequency=counts["r_state_frequency"],
+            r_state_frequency=counts["shared_r_state_frequency"],
         )
-        rows.append({
+        row = {
             "dataset": canonical,
             **mapped,
             **old_status,
@@ -538,7 +579,61 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
             "raw_composition_example": counts["composition_example"],
             "alias_of": mapped["alias_of"],
             **decision,
-        })
+        }
+        # Raw placeholder words stay available for description; the decision
+        # above uses the shared three-state view, whose count must not overwrite
+        # the raw frequency's count.
+        row["r_state_count"] = counts["r_state_count"]
+        rows.append(row)
+    # G registration: molecular atomic paths remain registry audit but are
+    # grouped_context, never scalar formal/research inputs.
+    for row in rows:
+        path = str(row.get("field_path", ""))
+        if path.startswith(SOURCE_PREFIX):
+            row["in_formal_dp_pool"] = False
+            row["in_research_pool"] = False
+            row["current_use"] = "grouped_context"
+            row["formal_exclusion_reason"] = "grouped_context"
+            row["research_exclusion_reason"] = "grouped_context"
+        elif path.startswith("diagnoses[].pathology_details[]"):
+            leaf = path.split("[]")[-1].lstrip(".")
+            if leaf in PATHOLOGY_COMPONENTS:
+                row["in_formal_dp_pool"] = False
+                row["in_research_pool"] = False
+                row["current_use"] = "grouped_context"
+                row["formal_exclusion_reason"] = "grouped_context"
+                row["research_exclusion_reason"] = "grouped_context"
+            else:
+                row["current_use"] = "context_audit"
+                row["formal_exclusion_reason"] = "O/audit/ID/time context; not a prediction component"
+                row["research_exclusion_reason"] = "O/audit/ID/time context; not a prediction component"
+        if path in PENDING_C_PATHS:
+            row["in_formal_dp_pool"] = False
+            row["in_research_pool"] = False
+            row["current_use"] = "legacy_content_pending"
+            row["formal_exclusion_reason"] = "legacy_content_pending"
+            row["research_exclusion_reason"] = "legacy_content_pending"
+    for row in rows:
+        path = str(row.get("field_path", ""))
+        for prefix, components in SOURCE_FAMILIES.items():
+            if not path.startswith(prefix):
+                continue
+            leaf = path.split("[]")[-1].lstrip(".")
+            if leaf in components:
+                row["in_formal_dp_pool"] = False
+                row["in_research_pool"] = False
+                row["current_use"] = "grouped_context"
+                row["formal_exclusion_reason"] = "grouped_context"
+                row["research_exclusion_reason"] = "grouped_context"
+            else:
+                row["current_use"] = "context_audit"
+                row["formal_exclusion_reason"] = "O/audit/ID/time context; not a prediction component"
+                row["research_exclusion_reason"] = "O/audit/ID/time context; not a prediction component"
+            break
+    rows.extend(inventory_group_rows(loaded["cases"], split_ids, canonical))
+    rows.extend(pathology_inventory_rows(loaded["cases"], split_ids, canonical))
+    rows.extend(record_inventory_rows(loaded["cases"], split_ids, canonical))
+
     # The explicit TSS barcode rule is a management reference, never a formal feature.
     tss = _tss_availability(split_ids)
     tss_decision = pool_decision(
@@ -622,6 +717,7 @@ def build_dataset_inventory(dataset: str, classification: Mapping[str, Mapping[s
     summary = {
         "dataset": canonical,
         "study": study,
+        "endpoint": endpoint,
         "split_patients": len(split_ids),
         "label_patients": len(labels["ids"]),
         "label_minus_split": len(labels["ids"] - set(split_ids)),
@@ -691,6 +787,8 @@ def _pool_fingerprint(rows: Sequence[Mapping[str, Any]], predicate) -> dict[str,
 def _fingerprints(datasets: Sequence[str], classification_path: Path, filter_rules_path: Path,
                   dataset_info: Mapping[str, Mapping[str, Any]],
                   pool_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    from common.patient_set import endpoint_split_root
+
     result: dict[str, Any] = {
         "classification_csv": {"path": str(classification_path), "sha256": _sha256(classification_path)},
         "filter_rules_json": {"path": str(filter_rules_path), "sha256": _sha256(filter_rules_path)},
@@ -704,6 +802,7 @@ def _fingerprints(datasets: Sequence[str], classification_path: Path, filter_rul
         info = dataset_info[dataset]
         old = _old_filter(dataset)
         entry = {
+            "endpoint": info.get("endpoint"),
             "label_csv": {"path": str(info["label_path"]), "sha256": _sha256(info["label_path"])},
             "split_csv": {},
             "raw_json": {},
@@ -720,8 +819,9 @@ def _fingerprints(datasets: Sequence[str], classification_path: Path, filter_rul
             entry["old_filter_files"]["kept_fields"] = {
                 "path": str(kept_path), "sha256": _sha256(kept_path)
             }
+        split_root = endpoint_split_root(info.get("endpoint")) if info.get("endpoint") else SPLIT_ROOT
         for index in range(5):
-            path = SPLIT_ROOT / info["study"] / f"splits_{index}.csv"
+            path = split_root / info["study"] / f"splits_{index}.csv"
             entry["split_csv"][str(path)] = _sha256(path)
         loaded = _load_cases(dataset)
         for path in loaded["raw_paths"]:
@@ -812,7 +912,7 @@ def _completion_matrix(r_environment: Mapping[str, Any], totals: Mapping[str, An
 | 恢复字段的 CONCH 模板与 one-hot/数值编码身份 | 部分实现 | `prediction.py::encode_snapshot_features` 已支持 bank/generated_spec/special 模板并保留 R 状态句；`field_pool_encoding_smoke.py` 完成清单与 SKCM/LIHC 冒烟 | 训练 bank 尚未接入；全量 CONCH 未执行 |
 | 结构阶段 M 取值、完整反向/联合超边、结构区间、逐折边 v | 未实现 | `src/field_graph/structure.py` | 当前结构边为点估计，fold 边 `v` 明确未计算 |
 | 三臂高基数/连续条件模型、校准、Cox/one-hot 对照、中心分组迁移 | 未实现 | `src/field_graph/prediction.py` | 当前替身仅支持训练侧精确条件组 |
-| 实验一本体在新 D/P 池下的固定配置/全字段/表观搜索/嵌套验证/配对 bootstrap/报表 | 未实现 | `experiments/Tests/` 与既有 nested/queue 入口 | 字段池变化后旧结果只作历史口径 |
+| 实验一本体在新 D/P 池下的固定配置/全字段/表观搜索/嵌套验证/配对 bootstrap/报表 | 未实现 | `experiments/` 与既有 nested/queue 入口 | 字段池变化后旧结果只作历史口径 |
 | 噪声底筛选与正式作业表 | 未实现 | 依赖实验三逐折预测与本次盘点的字段清单 | 未生成正式训练作业 |
 | 等价/压缩/高基数单例/缺失门控独立模拟 | 未实现 | `--graph-stage smoke` 目前覆盖 XOR、外层决定集与三臂分解冒烟 | 扩展模拟仍缺 |
 
@@ -867,8 +967,11 @@ def run_inventory(datasets: Sequence[str], out_dir: str | Path, config: Mapping[
     validation_errors: list[str] = []
     validation_warnings: list[str] = []
 
+    endpoint_overrides = dict(config.get("endpoints") or {})
     for dataset in datasets:
-        result, rows = build_dataset_inventory(dataset, classification, groups)
+        result, rows = build_dataset_inventory(
+            dataset, classification, groups, endpoint=endpoint_overrides.get(dataset)
+        )
         summary = result["summary"]
         dataset_results.append(summary)
         all_rows.extend(result["rows"])
@@ -949,7 +1052,7 @@ def run_inventory(datasets: Sequence[str], out_dir: str | Path, config: Mapping[
     ], restored)
 
     scale_columns = [
-        "dataset", "study", "split_patients", "label_patients", "label_minus_split", "split_minus_label",
+        "dataset", "study", "endpoint", "split_patients", "label_patients", "label_minus_split", "split_minus_label",
         "split_events", "raw_case_count", "local_field_paths", "containers", "derived_fields",
         "category_D", "category_P", "category_M", "category_O", "alignment_fields",
         "audit_metadata_fields", "time_anchor_fields", "unmapped_fields",

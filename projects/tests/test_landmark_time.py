@@ -1,6 +1,6 @@
 """Tests for the Test_1b landmark extension (`--landmark_time`).
 
-Covers the three classical landmark requirements of z_notes/Test_series_spec.md
+Covers the three classical landmark requirements of z_notes/protocol1_landmark/time_axis.md
 §2.5 on the manual pipeline side:
 
 1. covariate mask  - `manual_pipeline.landmark.mask_case`: only timed slots with

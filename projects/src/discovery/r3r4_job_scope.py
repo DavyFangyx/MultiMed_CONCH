@@ -98,7 +98,7 @@ def build_task_identity(
         "banks": banks, "split_sha256": hashlib.sha256("\n".join(split_hashes).encode()).hexdigest(),
         "label_sha256": hashlib.sha256(label_path.read_bytes()).hexdigest(),
         "protocol": f"5foldcv/seed{int(seed)}/landmark_0/epochs{int(epochs)}",
-        "checkpoint_rule": f"fixed_final_epoch_{int(epochs)}",
+        "checkpoint_rule": f"best_val_epoch_{int(epochs)}",
     }
     return identity, task_fingerprint(identity), {int(spec["fold"]): spec["test_ids"] for spec in fold_specs}
 

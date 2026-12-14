@@ -27,6 +27,7 @@ import numpy as np
 
 from common.field_policy import r_three_state_token
 from common.types import to_numeric
+from field_graph.shared_rv_view import project_r, v_view
 
 THREE_STATES = ("observed", "placeholder", "missing")
 STATS_SCHEMA = "r3r4.field_stats.v1"
@@ -112,6 +113,33 @@ def compute_field_stats(
     if unknown:
         raise ValueError(f"requested fields absent from snapshot: {unknown[:20]}")
     fields_meta = snapshot.get("fields") or {}
+    # Legal V and V-aware shared R views, computed once per snapshot.  These
+    # are used only for the formal D scalar descriptive statistics; readout
+    # columns, P/M rows and raw R token frequencies keep their existing
+    # authorised definitions.  The UCS TSS M row is deliberately excluded by
+    # the category check (its legitimate center code ``NA`` is a missingness
+    # vocabulary collision, not a stage placeholder).
+    shared_r_views = project_r(snapshot, selected)
+    legal_v_views = v_view(snapshot, selected)
+
+    def _value_profile(values: Sequence[Any]) -> dict[str, Any]:
+        canonical = [_canonical(value) for value in values]
+        counts = Counter(canonical)
+        unique = len(counts)
+        if not counts:
+            return {"canonical": canonical, "counts": counts, "unique": 0,
+                    "mode": "", "mode_count": None, "mode_tie": False,
+                    "mode_ratio": None, "minority": None, "tie_values": []}
+        mode_count = max(counts.values())
+        modes = sorted(value for value, count in counts.items() if count == mode_count)
+        mode = modes[0]
+        mode_tie = len(modes) > 1
+        return {"canonical": canonical, "counts": counts, "unique": unique,
+                "mode": mode, "mode_count": mode_count, "mode_tie": mode_tie,
+                "mode_ratio": mode_count / len(canonical),
+                "minority": len(canonical) - mode_count,
+                "tie_values": modes[1:] if mode_tie else []}
+
     total_events = sum(_event(labels, pid) for pid in patients)
     rows: list[dict[str, Any]] = []
 
@@ -133,52 +161,77 @@ def compute_field_stats(
             raise ValueError(f"field {field!r} has V values for unknown patients: {unknown_v[:20]}")
 
         raw_states = [str(r_map[pid]) for pid in patients]
-        three_states = [r_three_state_token(state) for state in raw_states]
         raw_counts = Counter(raw_states)
-        three_counts = Counter(three_states)
-        observed_patients = [pid for pid in patients if pid in v_map]
-        observed_values = [v_map[pid] for pid in observed_patients]
-        canonical_values = [_canonical(value) for value in observed_values]
-        value_counts = Counter(canonical_values)
-        unique_count = len(value_counts)
-        if value_counts:
-            mode_count = max(value_counts.values())
-            modes = sorted(value for value, count in value_counts.items() if count == mode_count)
-            mode = modes[0]
-            mode_tie = len(modes) > 1
-            mode_ratio = mode_count / len(observed_values)
-            minority_support = len(observed_values) - mode_count
-            minority_patients = [
-                pid for pid, value in zip(observed_patients, canonical_values) if value != mode
-            ]
-            minority_events = sum(_event(labels, pid) for pid in minority_patients)
+        category = str((fields_meta.get(field) or {}).get("category", "")).upper()
+        use_shared = category == "D" and "::" not in field
+        raw_observed_patients = [pid for pid in patients if pid in v_map]
+        raw_values = [v_map[pid] for pid in raw_observed_patients]
+        raw_profile = _value_profile(raw_values)
+        raw_three_counts = Counter(r_three_state_token(state) for state in raw_states)
+        if use_shared:
+            shared_observed_patients = [pid for pid in patients
+                                        if pid in legal_v_views.get(field, {})]
+            shared_values = [legal_v_views[field][pid] for pid in shared_observed_patients]
+            shared_profile = _value_profile(shared_values)
+            shared_three_counts = Counter(shared_r_views[field][pid] for pid in patients)
+            # Only the 84 confirmed D statistic rows should change.  Fields
+            # whose legal-V values differ only in separator rendering keep the
+            # existing row; the main plan/field pool is not touched.
+            effective_shared = (
+                len(shared_observed_patients) != len(raw_observed_patients)
+                or shared_profile["unique"] != raw_profile["unique"]
+                or shared_profile["mode_ratio"] != raw_profile["mode_ratio"]
+                or shared_three_counts != raw_three_counts
+            )
         else:
-            mode_count = None
-            modes = []
-            mode = ""
-            mode_tie = False
-            mode_ratio = None
-            minority_support = None
-            minority_events = None
+            effective_shared = False
+        if effective_shared:
+            observed_patients = shared_observed_patients
+            observed_values = shared_values
+            profile = shared_profile
+        else:
+            observed_patients = raw_observed_patients
+            observed_values = raw_values
+            profile = raw_profile
+        # The R three-state description is always the V-aware shared view for
+        # D scalars, even when the legal-V values only change rendering.
+        three_counts = shared_three_counts if use_shared else raw_three_counts
+        canonical_values = profile["canonical"]
+        value_counts = profile["counts"]
+        unique_count = profile["unique"]
+        mode = profile["mode"]
+        mode_count = profile["mode_count"]
+        mode_tie = profile["mode_tie"]
+        mode_ratio = profile["mode_ratio"]
+        minority_support = profile["minority"]
+        modes = [mode] + profile["tie_values"] if mode else []
+        minority_patients = [
+            pid for pid, value in zip(observed_patients, canonical_values) if value != mode
+        ] if mode else []
+        minority_events = (sum(_event(labels, pid) for pid in minority_patients)
+                           if mode else None)
         observed_events = sum(_event(labels, pid) for pid in observed_patients)
         v_variable = unique_count > 1
+        raw_v_variable = raw_profile["unique"] > 1
         r_variable_raw = len(raw_counts) > 1
         r_variable_three = len(three_counts) > 1
-        full_eligible = bool(r_variable_raw or v_variable)
+        # Admission remains the original raw-R / raw-V rule.  Shared/legal
+        # values only correct descriptive statistics; they must not re-rule
+        # the frozen job plan or field pool.
+        full_eligible = bool(r_variable_raw or raw_v_variable)
         r_only_eligible = bool(r_variable_three)
 
         if not full_eligible:
-            if not observed_values:
-                full_block_reason = "no V and raw R constant"
-            else:
-                full_block_reason = "V and raw R constant"
+            # Keep the historical block-reason wording so the 84-row fix does
+            # not churn unrelated descriptive text.
+            full_block_reason = ("no V and raw R constant"
+                                 if not raw_observed_patients else
+                                 "V and raw R constant")
         else:
             full_block_reason = ""
         if not r_only_eligible:
-            if r_variable_raw:
-                r_only_block_reason = "three-state projection constant (raw R varies)"
-            else:
-                r_only_block_reason = "raw R constant"
+            r_only_block_reason = ("three-state projection constant (raw R varies)"
+                                   if r_variable_raw else "raw R constant")
         else:
             r_only_block_reason = ""
 
@@ -378,10 +431,13 @@ def summarize_field_stats(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _bank_path(dataset: str, view: str, model: str, pool: str, fold: int | None) -> Path:
+def _bank_path(dataset: str, view: str, model: str, pool: str, fold: int | None,
+               encoding: str | None = None) -> Path:
     from common.paths import dataset_inventory_field_bank_dir
 
-    encoding = "onehot" if model == "clinic_cox" else "prompt"
+    if encoding is None:
+        encoding = "onehot" if model == "clinic_cox" else "prompt"
+    base_encoding = encoding[:-len("_r3")] if str(encoding).endswith("_r3") else encoding
     if view == "r_only":
         version = "r3"
         fit_tag = "nofit" if encoding == "prompt" else f"fold{fold}"
@@ -389,7 +445,7 @@ def _bank_path(dataset: str, view: str, model: str, pool: str, fold: int | None)
         version = "rv2"
         fit_tag = "nofit" if encoding == "prompt" else f"fold{fold}"
     return dataset_inventory_field_bank_dir(
-        dataset, encoding, "field-pool-inventory-2026-12-02-rstate", pool,
+        dataset, base_encoding, "field-pool-inventory-2026-12-02-rstate", pool,
         "landmark_0", bank_version=version, fit_tag=fit_tag,
     )
 
@@ -444,17 +500,19 @@ def _inspect_bank(path: Path, *, view: str, model: str, fold: int | None,
         return "invalid_bank", f"inventory provenance missing: {inventory_missing}"
     if str(inventory.get("inventory_pool")) != pool:
         return "invalid_bank", f"inventory_pool {inventory.get('inventory_pool')!r} != {pool!r}"
-    if not str(index.get("content_sha256") or ""):
+    ordinary = str(index.get("encoding_family", "")).startswith("ordinary_")
+    if not ordinary and not str(index.get("content_sha256") or ""):
         return "invalid_bank", "content_sha256 missing"
     provenance = index.get("feature_provenance") or {}
-    if not str(index.get("ckpt_sha256") or index.get("encoder_sha256") or ""):
+    if not ordinary and not str(index.get("ckpt_sha256") or index.get("encoder_sha256") or ""):
         return "invalid_bank", "encoder/checkpoint hash missing"
-    if view == "full" and model != "clinic_cox" or view == "r_only" and model != "clinic_cox":
+    if (view == "full" and model != "clinic_cox"
+            or view == "r_only" and model != "clinic_cox") and not ordinary:
         if not isinstance(provenance, dict) or not (provenance.get("checkpoint") or provenance.get("encoder")):
             return "invalid_bank", "prompt feature source/encoder provenance missing"
         if not str(index.get("prompt_sha256") or provenance.get("prompt_sha256") or ""):
             return "invalid_bank", "prompt/source hash missing"
-    elif not str(index.get("encoder_sha256") or ""):
+    elif not ordinary and not str(index.get("encoder_sha256") or ""):
         return "invalid_bank", "onehot encoder hash missing"
     expected_family = (
         "prompt_rv" if view == "full" and model != "clinic_cox"
@@ -463,8 +521,14 @@ def _inspect_bank(path: Path, *, view: str, model: str, fold: int | None,
         else "onehot_r3"
     )
     actual_family = str(index.get("encoding_family", ""))
-    if actual_family != expected_family:
-        return "invalid_bank", f"encoding_family {actual_family!r} != {expected_family!r}"
+    if ordinary:
+        allowed = {"ordinary_rv", "ordinary_r3"}
+    elif model == "clinic_cox":
+        allowed = {"onehot_rv", "onehot_r3"}
+    else:
+        allowed = {"prompt_rv", "prompt_r3"}
+    if actual_family not in allowed:
+        return "invalid_bank", f"encoding_family {actual_family!r} not in {sorted(allowed)!r}"
     if view == "full" and model != "clinic_cox":
         layout = index.get("row_layout") or {}
         if layout.get("kind") != "field_channel_rows" or int(index.get("rows_per_field", 0)) != 2:
@@ -532,7 +596,7 @@ def _task_identity(dataset: str, field: str, model: str, view: str, encoding: st
         "split_sha256": str((scope or {}).get("split_sha256") or ""),
         "label_sha256": str((scope or {}).get("label_sha256") or ""),
         "protocol": str((scope or {}).get("protocol") or "5foldcv/seed0/landmark_0/epochs12"),
-        "checkpoint_rule": str((scope or {}).get("checkpoint_rule") or "fixed_final_epoch_12"),
+        "checkpoint_rule": str((scope or {}).get("checkpoint_rule") or "best_val_epoch_12"),
     }
     text = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], payload
@@ -555,10 +619,12 @@ def build_job_plan(
         for model, view, encoding in models:
             eligible = bool(row["full_eligible"] if view == "full" else row["r_only_eligible"])
             reason = row["full_block_reason"] if view == "full" else row["r_only_block_reason"]
-            is_onehot = encoding in {"onehot", "onehot_r3"}
+            is_onehot = encoding in {"onehot", "onehot_r3", "ordinary", "ordinary_r3"}
             bank_paths = (
-                [_bank_path(dataset, view, model, pool, fold) for fold in range(5)]
-                if is_onehot else [_bank_path(dataset, view, model, pool, None)] * 5
+                [_bank_path(dataset, view, model, pool, fold, encoding=encoding)
+                 for fold in range(5)]
+                if is_onehot else [_bank_path(dataset, view, model, pool, None,
+                                              encoding=encoding)] * 5
             )
             missing = [str(path) for path in bank_paths if not (path / "field_index.json").is_file()]
             if not eligible:

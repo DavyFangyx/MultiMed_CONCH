@@ -51,9 +51,9 @@ def split_id_to_case_id(value):
 
 
 def _require_fold_internal_onehot(index, args):
-    """Inventory one-hot banks (R/V and R-only) must be fold-internal."""
+    """Inventory one-hot/ordinary banks (R/V and R-only) must be fold-internal."""
     family = str(index.get("encoding_family") or "")
-    if family not in {"onehot_rv", "onehot_r3"}:
+    if family not in {"onehot_rv", "onehot_r3", "ordinary_rv", "ordinary_r3"}:
         return
     if getattr(args, "onehot_snapshot", None):
         return
@@ -699,21 +699,59 @@ class SurvivalDatasetFactory:
         mode = "research_diagnostic" if allow_management else "formal"
         rows = parse_field_idx(getattr(args, 'field_idx', None))
         onehot_fields = getattr(args, 'onehot_fields', None)
+
+        def _enforce_selected(selected):
+            readout_meta = index.get("semantic_readout") or {}
+            readout_fields = {str(field) for field in (readout_meta.get("columns") or [])}
+            scalar_selected = [field for field in selected if field not in readout_fields]
+            readout_selected = [field for field in selected if field in readout_fields]
+            if scalar_selected:
+                enforce_field_policy(scalar_selected, mode=mode, allow_management=allow_management)
+            if readout_selected:
+                categories = {str(field): str(value)
+                              for field, value in (readout_meta.get("categories") or {}).items()}
+                allowed = {"D", "P"} if mode == "formal" else {"D", "P", "M"}
+                # A readout column absent from this fold's bank is resolved by
+                # the full-cohort catalogue in _prepare_onehot_rows; do not
+                # reject it merely because the bank index lacks its metadata.
+                bad = [field for field in readout_selected
+                       if field in categories and categories.get(field) not in allowed]
+                if bad:
+                    raise ValueError(
+                        f"{mode} training rejects readout columns outside {sorted(allowed)}: {bad[:10]}")
+
         if onehot_fields:
             wanted = [str(field) for field in json.loads(onehot_fields)]
-            if not wanted:
+            if not wanted and not (getattr(args, "group_fields", None)
+                                   or getattr(args, "include_group_readout", False)):
                 raise ValueError("one-hot field list is empty; refusing to recover FULL")
-            enforce_field_policy(wanted, mode=mode, allow_management=allow_management)
+            scalar_wanted = [field for field in wanted if "::" not in field]
+            readout_wanted = [field for field in wanted if "::" in field]
+            if scalar_wanted:
+                enforce_field_policy(scalar_wanted, mode=mode, allow_management=allow_management)
+            if readout_wanted:
+                meta = index.get("semantic_readout") or {}
+                readout_path = Path(str(meta.get("index") or ""))
+                if not readout_path.is_absolute():
+                    from common.paths import PROJECT_ROOT
+                    readout_path = PROJECT_ROOT / readout_path
+                readout_index = json.loads(readout_path.read_text(encoding="utf-8"))
+                categories = {str(column["id"]): str(column.get("component_category") or "")
+                              for column in readout_index.get("columns") or []}
+                allowed = {"D", "P"} if mode == "formal" else {"D", "P", "M"}
+                bad = [field for field in readout_wanted
+                       if field in categories and categories.get(field) not in allowed]
+                if bad:
+                    raise ValueError(
+                        f"{mode} training rejects readout columns outside {sorted(allowed)}: {bad[:10]}"
+                    )
         elif rows is None:
-            enforce_field_policy(
-                [str(field) for field in index.get("fields", [])],
-                mode=mode, allow_management=allow_management,
-            )
+            _enforce_selected([str(field) for field in index.get("fields", [])])
         else:
             if len(set(rows)) != len(rows):
                 raise ValueError(f"field_idx contains duplicate physical rows: {rows}")
             selected = fields_for_physical_rows(index, rows)
-            enforce_field_policy(selected, mode=mode, allow_management=allow_management)
+            _enforce_selected(selected)
 
     def _prepare_onehot_rows(self, args, all_splits, fold):
         """Fit one-hot on this split's training patients and transform all splits.
@@ -750,13 +788,33 @@ class SurvivalDatasetFactory:
         bank_fields = [str(field) for field in bank_index.get("fields", [])]
         if not bank_fields:
             raise ValueError(f"one-hot bank has no fields: {bank_index_path}")
-        r_only = str(bank_index.get("encoding_family") or "") == "onehot_r3"
+        readout_meta = bank_index.get("semantic_readout") or {}
+        readout_columns = []
+        readout_ids = []
+        if readout_meta:
+            readout_index_path = Path(str(readout_meta.get("index") or ""))
+            if not readout_index_path.is_absolute():
+                readout_index_path = PROJECT_ROOT / readout_index_path
+            if not readout_index_path.is_file():
+                raise FileNotFoundError(f"semantic readout index missing: {readout_index_path}")
+            readout_index = json.loads(readout_index_path.read_text(encoding="utf-8"))
+            readout_columns = list(readout_index.get("columns") or [])
+            readout_ids = [str(column["id"]) for column in readout_columns]
+        known_fields = set(bank_fields) | set(readout_ids)
+        family = str(bank_index.get("encoding_family") or "")
+        alias = family == "onehot_alias"
+        source_family = str(bank_index.get("source_encoding_family") or "")
+        ordinary = family in {"ordinary_rv", "ordinary_r3"} or (
+            alias and source_family.startswith("ordinary_"))
+        r_only = family in {"onehot_r3", "ordinary_r3"} or (
+            alias and (bool(bank_index.get("alias_r_only"))
+                       or source_family.endswith("_r3")))
         if r_only:
             if str((bank_index.get("column_layout") or {}).get("kind")) != "per_field_r_blocks":
-                raise ValueError("R-only one-hot bank requires column_layout=per_field_r_blocks")
-        elif str(bank_index.get("encoding_family") or "") != "onehot_rv":
+                raise ValueError("R-only bank requires column_layout=per_field_r_blocks")
+        elif family not in {"onehot_rv", "ordinary_rv"} and not alias:
             raise ValueError(
-                f"unsupported one-hot encoding_family: {bank_index.get('encoding_family')!r}"
+                f"unsupported encoding_family: {bank_index.get('encoding_family')!r}"
             )
 
         snapshot = load_snapshot(snapshot_path)
@@ -764,12 +822,17 @@ class SurvivalDatasetFactory:
         raw_fields = getattr(args, 'onehot_fields', None)
         snapshot_fields = set(str(field) for field in snapshot.get('fields', {}))
         field_idx = parse_field_idx(getattr(args, 'field_idx', None))
+        selected_readout_ids: list[str] = []
         if raw_fields:
-            wanted = {str(field).strip() for field in json.loads(raw_fields) if str(field).strip()}
-            missing = sorted(wanted - set(bank_fields))
+            wanted_list = [str(field).strip() for field in json.loads(raw_fields)
+                           if str(field).strip()]
+            wanted = set(wanted_list)
+            readout_like = {field for field in wanted if "::" in field}
+            missing = sorted(wanted - known_fields - readout_like)
             if missing:
                 raise ValueError(f"one-hot fields absent from bank: {missing}")
             fields = [field for field in bank_fields if field in wanted]
+            selected_readout_ids = [field for field in wanted_list if "::" in field]
         elif field_idx is not None:
             if len(set(field_idx)) != len(field_idx):
                 raise ValueError(f"field_idx contains duplicate physical rows: {field_idx}")
@@ -779,7 +842,9 @@ class SurvivalDatasetFactory:
             fields = [bank_fields[row] for row in field_idx]
         else:
             fields = list(bank_fields)
-        if not fields:
+        group_requested = bool(getattr(args, "group_fields", None)) or bool(
+            getattr(args, "include_group_readout", False)) or bool(selected_readout_ids)
+        if not fields and not group_requested:
             raise ValueError("one-hot field list is empty; refusing to recover FULL")
         missing_snapshot = sorted(set(fields) - snapshot_fields)
         if missing_snapshot:
@@ -796,45 +861,144 @@ class SurvivalDatasetFactory:
         unknown = sorted((set(train_ids) | set(split_ids)) - set(snapshot.get('patients', [])))
         if unknown:
             raise ValueError(f"split patients absent from one-hot snapshot: {unknown[:20]}")
-        rare_threshold = int(bank_index.get("rare_threshold", 5))
-        encoder = fit_onehot_encoder(
-            snapshot, train_ids, fields=fields, rare_threshold=rare_threshold,
-            r_only=r_only, r_projection="three_state" if r_only else None,
-        )
-        assert_field_identity(snapshot, encoder, fields=fields)
-        layout = onehot_r_layout(encoder) if r_only else onehot_rv_layout(encoder)
-        rows, gates = (
-            onehot_r_rows_from_encoder(encoder, layout, snapshot, split_ids)
-            if r_only else onehot_rows_from_encoder(encoder, layout, snapshot, split_ids)
-        )
+        if ordinary and "rare_threshold" not in bank_index:
+            raise ValueError("ordinary bank lacks rare_threshold metadata (default 1 is explicit)")
+        rare_threshold = int(bank_index.get("rare_threshold", 1 if ordinary else 5))
+        if ordinary:
+            from field_graph.ordinary_encoding import (
+                fit_ordinary_encoder, ordinary_layout, ordinary_rows_from_encoder,
+            )
+            encoder = fit_ordinary_encoder(
+                snapshot, train_ids, schema_ids=list(snapshot.get("patients", [])),
+                fields=fields, rare_threshold=rare_threshold,
+                r_only=r_only,
+            )
+            layout = ordinary_layout(encoder)
+            rows = ordinary_rows_from_encoder(encoder, layout, snapshot, split_ids)
+        else:
+            encoder = fit_onehot_encoder(
+                snapshot, train_ids, fields=fields, rare_threshold=rare_threshold,
+                r_only=r_only, r_projection="three_state" if r_only else None,
+            )
+            assert_field_identity(snapshot, encoder, fields=fields)
+            layout = onehot_r_layout(encoder) if r_only else onehot_rv_layout(encoder)
+            rows, _gates = (
+                onehot_r_rows_from_encoder(encoder, layout, snapshot, split_ids)
+                if r_only else onehot_rows_from_encoder(encoder, layout, snapshot, split_ids)
+            )
         encoder_order = [str(block["field"]) for block in encoder["fields"]]
         if encoder_order != list(fields):
-            # fit_onehot_encoder follows snapshot order; a declared field_idx
+            # the fitter follows snapshot order; a declared field_idx
             # order must be reflected in the actual matrix rows and identities.
             reorder = [encoder_order.index(field) for field in fields]
             rows = rows[:, reorder, :]
-            gates = gates[:, reorder]
-        args._onehot_feat_dim = int(layout["width"])
-        args._onehot_num_tokens = len(fields)
+        readout_identity = None
+        if (ordinary or alias) and (readout_meta or selected_readout_ids
+                                    or getattr(args, "group_fields", None)
+                                    or getattr(args, "include_group_readout", False)):
+            from field_graph.patient_readout import (
+                DEFAULT_GROUPS, fit_semantic_readout, semantic_readout_rows,
+            )
+            available_groups = list(dict.fromkeys(
+                [str(value) for value in readout_meta.get("groups") or []]
+                + list(DEFAULT_GROUPS)
+            ))
+            allowed_categories = ("D", "P", "M") if getattr(args, "allow_management_fields", False) else ("D", "P")
+            # Full-cohort catalogue: column identity and categorical/member
+            # vocabulary scan snapshot.patients; numeric stats still train-only.
+            catalog_encoder = fit_semantic_readout(
+                snapshot, train_ids, schema_ids=list(snapshot.get("patients", [])),
+                groups=available_groups, categories=allowed_categories,
+            )
+            selected_groups = None
+            selected_columns: list[str] = []
+            if selected_readout_ids:
+                selected_columns = list(selected_readout_ids)
+            elif getattr(args, "group_fields", None):
+                selected_groups = [value.strip() for value in str(args.group_fields).split(",") if value.strip()]
+                unknown_groups = sorted(set(selected_groups) - set(available_groups))
+                if unknown_groups:
+                    raise ValueError(f"group fields absent from full readout catalogue: {unknown_groups}")
+            elif getattr(args, "include_group_readout", False) or raw_fields is None:
+                selected_groups = list(available_groups)
+            catalog_columns = [str(column["id"]) for column in catalog_encoder["columns"]]
+            catalog_by_id = {str(column["id"]): column for column in catalog_encoder["columns"]}
+            if selected_columns:
+                missing_columns = sorted(set(selected_columns) - set(catalog_by_id))
+                if missing_columns:
+                    raise ValueError(f"readout columns absent from full catalogue: {missing_columns}")
+                keep_indices = [catalog_columns.index(column_id) for column_id in selected_columns]
+            elif selected_groups:
+                keep_indices = [index for index, column in enumerate(catalog_encoder["columns"])
+                                if str(column["group"]) in set(selected_groups)]
+            else:
+                keep_indices = []
+            if keep_indices:
+                readout_encoder = {
+                    **catalog_encoder,
+                    "columns": [catalog_encoder["columns"][index] for index in keep_indices],
+                    "n_columns": len(keep_indices),
+                    "groups": sorted({str(catalog_encoder["columns"][index]["group"])
+                                      for index in keep_indices}),
+                }
+                readout_out = semantic_readout_rows(
+                    readout_encoder, snapshot, split_ids, r_only=r_only,
+                )
+                readout_rows = readout_out["rows"]
+                if rows.shape[2] < readout_out["width"]:
+                    pad = np.zeros((rows.shape[0], rows.shape[1], readout_out["width"] - rows.shape[2]),
+                                   dtype=np.float32)
+                    rows = np.concatenate([rows, pad], axis=2)
+                elif readout_out["width"] < rows.shape[2]:
+                    pad = np.zeros((readout_rows.shape[0], readout_rows.shape[1], rows.shape[2] - readout_out["width"]),
+                                   dtype=np.float32)
+                    readout_rows = np.concatenate([readout_rows, pad], axis=2)
+                rows = np.concatenate([rows, readout_rows], axis=1)
+                readout_identity = {
+                    "groups": list(readout_encoder["groups"]),
+                    "n_columns": int(readout_encoder["n_columns"]),
+                    "width": int(readout_out["width"]),
+                    "columns": [str(column["id"]) for column in readout_encoder["columns"]],
+                    "categories": list(allowed_categories),
+                    "fit_patient_n": len(train_ids),
+                    "vocab_scope": readout_encoder.get("vocab_scope", "train_only"),
+                    "n_train_patients": int(readout_encoder.get("n_train_patients", len(train_ids))),
+                    "n_schema_patients": int(readout_encoder.get("n_schema_patients", len(snapshot.get("patients", [])))),
+                    "schema_patient_n": int(readout_encoder.get("n_schema_patients", len(snapshot.get("patients", [])))),
+                }
+        args._onehot_feat_dim = int(rows.shape[2])
+        args._onehot_num_tokens = int(rows.shape[1])
         args._onehot_actual_fields = list(fields)
-        args._onehot_encoding_family = "onehot_r3" if r_only else "onehot_rv"
+        args._onehot_encoding_family = family
         args._onehot_has_v = not r_only
+        args._onehot_readout = readout_identity
 
         train_case_ids = sorted(set(split_id_to_case_id(pid) for pid in train_split_ids))
         identity = {
             "fold": int(fold),
             "onehot_snapshot": str(snapshot_path),
-            "encoding_family": "onehot_r3" if r_only else "onehot_rv",
-            "r_projection": "three_state" if r_only else "",
+            "encoding_family": family,
+            "encoding": "type_wise" if ordinary else "onehot",
+            "r_width": 1 if ordinary else 3,
+            "r_states": (["observed", "no_valid_value"] if ordinary
+                         else ["observed", "placeholder", "missing"]),
+            "r_projection": ("binary_validity" if ordinary else "three_state") if r_only else "",
             "has_v_block": not r_only,
             "fields": list(fields),
             "n_fields": len(fields),
             "rare_threshold": int(rare_threshold),
             "fit_patient_ids": sorted(train_ids),
             "fit_patient_n": len(train_ids),
+            "vocab_scope": (encoder.get("vocab_scope", "train_only") if ordinary else "train_only"),
+            "n_train_patients": (int(encoder.get("n_train_patients", len(train_ids))) if ordinary else len(train_ids)),
+            "n_schema_patients": (int(encoder.get("n_schema_patients", len(snapshot.get("patients", [])))) if ordinary else len(train_ids)),
+            "schema_patient_n": (int(encoder.get("n_schema_patients", len(snapshot.get("patients", [])))) if ordinary else len(train_ids)),
             "train_split_n": len(train_split_ids),
             "train_case_ids": train_case_ids,
             "fit_equals_train_case_set": set(train_ids) == set(train_case_ids),
+            "semantic_readout": readout_identity,
+            "model_rows": int(rows.shape[1]),
+            "model_width": int(rows.shape[2]),
         }
         identity_path = Path(args.results_dir) / "onehot_fit_fold{}.json".format(fold)
         identity_path.parent.mkdir(parents=True, exist_ok=True)
@@ -848,7 +1012,7 @@ class SurvivalDatasetFactory:
                 f"see {identity_path}"
             )
         return {
-            pid: (rows[index], gates[index])
+            pid: rows[index]
             for index, pid in enumerate(split_ids)
         }
 
@@ -1329,8 +1493,7 @@ class SurvivalDataset(Dataset):
         if self.clinic_rows is not None:
             if case_id not in self.clinic_rows:
                 raise KeyError(f"training-side one-hot rows lack patient {case_id}")
-            matrix, gate = self.clinic_rows[case_id]
-            matrix = torch.as_tensor(matrix, dtype=torch.float32)
+            matrix = torch.as_tensor(self.clinic_rows[case_id], dtype=torch.float32)
             clinic_mask = torch.ones(matrix.shape[0], dtype=torch.bool)
             return matrix, clinic_mask
         feature_path = self._resolve_case_feature_path(clinic_dir, case_id)

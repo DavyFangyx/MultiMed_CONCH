@@ -126,8 +126,11 @@ def validate_endpoint_for_dataset(dataset: str, endpoint: str | None = None) -> 
     return value
 
 
-def endpoint_split_root(endpoint: str | None = None) -> Path:
-    return _ENDPOINT_SPLIT_ROOTS[normalize_endpoint(endpoint)]
+def endpoint_split_root(endpoint: str | None = None, *, root: Path | str | None = None) -> Path:
+    path = _ENDPOINT_SPLIT_ROOTS[normalize_endpoint(endpoint)]
+    if root is None:
+        return path
+    return Path(root) / path.relative_to(PROJECT_ROOT)
 
 
 def endpoint_results_root(endpoint: str | None = None) -> Path:
@@ -224,6 +227,22 @@ def tcga_label_event_table(endpoint: str | None = None) -> dict[str, int]:
             continue
         table[display] = label_event_count(display, endpoint=endpoint)["n_event"]
     return table
+
+
+def pipeline_tcga_datasets() -> list[str]:
+    """TCGA projects for the main pipeline: 32, excluding PCPG.
+
+    Event-count thresholds are deliberately not applied here; the main
+    pipeline covers all TCGA projects and uses their endpoint-specific labels
+    and splits.
+    """
+    import json
+
+    payload = json.loads((PROJECT_ROOT / "datasets.json").read_text(encoding="utf-8"))
+    return sorted(
+        name for name in payload
+        if str(name).startswith("TCGA") and name != "TCGA-PCPG"
+    )
 
 
 def main_datasets_by_label_events(

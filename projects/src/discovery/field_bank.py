@@ -13,7 +13,7 @@ import pandas as pd
 
 from common.clinical_io import load_clinical_cases
 from common.datasets import get_dataset_clinic_files, get_dataset_project_ids, load_dataset_configs, resolve_dataset_names
-from common.fields import extract_path_values, get_primary_diagnosis, unique_join
+from common.fields import extract_path_values, unique_join
 from common.fingerprint import file_sha256
 from common.missingness import classify_raw_value, clean_value
 from common.patient_set import restrict_cases_to_label_patients
@@ -21,6 +21,7 @@ from .converters import convert_value, known_converters
 from .landmark import (
     extract_from_objects,
     landmark_policy,
+    legacy_primary_raw_values,
     parse_landmark_options,
     passing_family_objects,
     resolve_landmark,
@@ -275,6 +276,7 @@ def _valid_raw_values(
     objects: list | None,
     remainder: str,
     family: str | None = None,
+    last_time: float | None = None,
 ) -> list:
     if objects is not None:
         raw_vals = extract_from_objects(objects, remainder)
@@ -283,18 +285,20 @@ def _valid_raw_values(
     if not raw_vals:
         return []
 
-    use_primary = family == "diagnoses" or (
-        family is None and field_path.startswith("diagnoses[]")
-    )
-    if use_primary:
-        diagnoses = objects if objects is not None else case.get("diagnoses", [])
-        diag_remainder = remainder if family == "diagnoses" else field_path[len("diagnoses[]"):].lstrip(".")
-        leaf = field_path.split(".")[-1].replace("[]", "")
-        if "." not in diag_remainder:
-            primary = get_primary_diagnosis(diagnoses if isinstance(diagnoses, list) else [])
-            if primary and leaf in primary:
-                value = primary.get(leaf)
-                return [value] if classify_raw_value(value) == "valid" else []
+    if objects is not None and family in {
+            "diagnoses", "diagnoses_treatments",
+            "diagnoses_pathology_details", "follow_ups"}:
+        from discovery.landmark import select_nearest_record
+
+        selection = select_nearest_record(
+            field_path, family, remainder, objects, last_time=last_time, case=case,
+        )
+        if selection["status"] in {"selected", "missing"}:
+            raw_vals = selection["values"]
+    elif objects is None:
+        raw_vals = legacy_primary_raw_values(
+            case, field_path, raw_vals, family, remainder,
+        )
     return [value for value in raw_vals if classify_raw_value(value) == "valid"]
 
 
@@ -325,7 +329,10 @@ def extract_field_bank_raw_values(case: dict, field_path: str, landmark=True, la
     if landmark_state is not None and not (isinstance(landmark_state, dict) and landmark_state.get("no_mask")):
         family, remainder, objects = passing_family_objects(field_path, landmark_state)
         if family is not None:
-            return _valid_raw_values(case, field_path, objects, remainder, family=family)
+            return _valid_raw_values(
+                case, field_path, objects, remainder, family=family,
+                last_time=landmark_state.get("last_time"),
+            )
     return _valid_raw_values(case, field_path, None, "")
 
 

@@ -3,8 +3,9 @@
 
 One task = one cancer x field x model x view, all five folds in one evaluate
 process.  Cox one-hot is fitted inside each fold from the snapshot (the
-clinic_dir bank only supplies schema).  The launcher is resumable: a task with
-all five ``split_*_results.pkl`` files is skipped.  It never uses GPU 3.
+clinic_dir bank only supplies schema).  The launcher is resumable only for
+results whose fold0 metrics record the formal legacy clinical protocol; old
+fixed-epoch/train-only results are never reused.  It never uses GPU 3.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pickle
 import queue
 import subprocess
 import sys
@@ -26,9 +28,29 @@ CLINIC = ROOT / "Clinic_Analyzer"
 RESULTS_BASE = OUT
 
 
+def _has_legacy_protocol(directory: Path) -> bool:
+    path = directory / "fold0_metrics_input.pkl"
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            payload = pickle.load(handle)
+    except (OSError, pickle.UnpicklingError, EOFError):
+        return False
+    return (
+        isinstance(payload, dict)
+        and payload.get("metric_protocol") == "legacy_v0"
+        and payload.get("censoring_reference_scope") == "legacy_train_val_test"
+    )
+
+
 def is_complete(job: dict) -> bool:
     directory = Path(job["output_dir"])
-    return all((directory / f"split_{fold}_results.pkl").is_file() for fold in range(5))
+    return (
+        _has_legacy_protocol(directory)
+        and all((directory / f"split_{fold}_results.pkl").is_file()
+                for fold in range(5))
+    )
 
 
 def build_command(job: dict) -> list[str]:
@@ -41,11 +63,23 @@ def build_command(job: dict) -> list[str]:
         "--results_dir", str(RESULTS_BASE),
         "--seed", "0",
         "--max_epochs", "12",
-        "--fixed_final_epoch",
         "--k_start", "-1",
         "--k_end", "-1",
     ]
-    if job["model"] == "clinic_cox":
+    if job.get("onehot_fields"):
+        # Single readout-column arm: zero scalar fields + one readout column.
+        command += [
+            "--onehot_snapshot", job["snapshot"],
+            "--onehot_fields", str(job["onehot_fields"]),
+        ]
+    elif job.get("group_fields"):
+        # Group arm: zero scalar fields + all readout columns of the group.
+        command += [
+            "--onehot_snapshot", job["snapshot"],
+            "--onehot_fields", "[]",
+            "--group_fields", str(job["group_fields"]),
+        ]
+    elif job["model"] == "clinic_cox":
         command += [
             "--onehot_snapshot", job["snapshot"],
             "--onehot_fields", job["onehot_fields"],

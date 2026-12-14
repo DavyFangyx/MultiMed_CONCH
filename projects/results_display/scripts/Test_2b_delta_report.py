@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Test_2b Δc 对照报表生成器（纯汇总，无训练）。
 
-口径（z_notes/Test_series_spec.md §6.4 / §12 U1 协议 A）：
+以下为旧Test_2b结果对照定义，不是当前实验一至五的执行协议：
   - 臂 A（报告值对照）= scheme__landmark_none（apipe 全量编码历史口径，已冻结；
-    臂语义见 z_notes/experiment_list/arm_registry.md 退役臂表 report_apipe / deleak_apipe）
+    臂语义见 z_notes/backup/experiment_list/arm_registry.md 退役臂表 report_apipe / deleak_apipe）
   - 臂 B（去泄露值）  = scheme__landmark_0（经典 landmark 三要件全开）
   - Δc = c(A) − c(B)；Δc > 0 表示去掉未来信息后 c-index 下降 = 文献报告值被高估的证据
   - 范围（2026-10-13 拍板）= 14 主集；四档分层已随 Test_0 退役，n_event 列仅作信息标注。
@@ -21,7 +21,7 @@
   - results/Test_2b/arm_B/labels/{study}__landmark_0.json（审计用：排除病例清单）
 
 输出（默认 results_display/Exp04_time/time03_field_combination/，全部为 gitignore 产物，不入库）：
-  文件角色前缀（z_notes/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
+  文件角色前缀（z_notes/backup/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
   Appx_ = 附录（明细/主表补充）、Raw_ = 原始矩阵、Meta_ = 元数据；本目录平铺，无子目录。
   - Main_overview_{analyzer}.png（跨方案总览，共 2 张）
   - Main_delta_summary.csv（按 scheme × analyzer 汇总）

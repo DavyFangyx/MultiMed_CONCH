@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test_1b 各数据集 Cindex 情况（字段轴链动机）。
 
-规格：z_notes/Test_series_spec.md §5ter；速查：z_notes/experiments/实验总索引.md。
+旧Test_1b结果展示脚本；当前实验设计见experiments/实验执行清单.md。
 
 命题（字段轴链动机）：字段的预测能力随数据集而异，各数据集 top-k 字段几乎不重合
 → 每个数据集理论上存在属于自己的最优字段组合 → 针对数据集做字段选择是应该的
@@ -24,7 +24,7 @@
   重算（写进 tier_source 列），并在图/表标题注明；manifest tier 仅作为对照列保留。
 
 输出（默认 results_display/Exp01_field_effects/；gitignore 产物，不入库）：
-  文件角色前缀（z_notes/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
+  文件角色前缀（z_notes/backup/experiment_list/naming_convention.md）：Main_ = 头条（回答命题）、
   Appx_ = 附录（明细/主表补充）、Raw_ = 原始矩阵、Meta_ = 元数据；本目录平铺，无子目录。
   表：Main_dataset_summary.csv     每数据集分布统计 + top-1 字段
       Appx_field_summary.csv       每字段跨数据集统计（n_datasets/median/range/...）

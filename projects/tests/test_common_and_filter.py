@@ -356,6 +356,7 @@ def test_field_bank_landmark_masks_post_last_time():
     landmark = patient_landmark(case, landmark_time=100)
     assert landmark["last_time"] == 100
     assert timed_family_for_field("diagnoses[].treatments[].number_of_cycles")[0] == "diagnoses_treatments"
+    # Start-only records are ordered by start only after passing t_hi<=T.
     assert extract_field_bank_raw_values(
         case, "diagnoses[].treatments[].number_of_cycles", landmark_time=100
     ) == [4]
@@ -391,7 +392,8 @@ def test_field_bank_landmark_masks_post_last_time():
     later = extract_field_bank_raw_values(
         case, "follow_ups[].ecog_performance_status", landmark_time=200
     )
-    assert later == ["0", "3"]
+    # Nearest qualifying follow-up at T=200 is the day-200 visit.
+    assert later == ["3"]
 
     late_write = {
         "submitter_id": "TCGA-AA-0003",
@@ -931,3 +933,108 @@ if __name__ == "__main__":
     test_scan_labels_prefer_gdc_dictionary()
     test_resolve_json_field_dict_path_skips_gdc_csv()
     print("ok")
+
+
+def test_field_bank_nearest_diagnosis_selection():
+    from discovery.field_bank import extract_field_bank_raw_values
+
+    case = {
+        "submitter_id": "TCGA-AA-9001",
+        "demographic": {"vital_status": "Alive"},
+        "diagnoses": [
+            {"submitter_id": "d_prior", "days_to_diagnosis": -8,
+             "classification_of_tumor": "Prior primary",
+             "diagnosis_is_primary_disease": False,
+             "prior_malignancy": "no", "ajcc_pathologic_stage": "Stage 0is"},
+            {"submitter_id": "d0", "days_to_diagnosis": 0,
+             "classification_of_tumor": "primary",
+             "diagnosis_is_primary_disease": True,
+             "prior_malignancy": "yes", "ajcc_pathologic_stage": "Stage III"},
+        ],
+    }
+    assert extract_field_bank_raw_values(
+        case, "diagnoses[].ajcc_pathologic_stage", landmark_time=0
+    ) == ["Stage III"]
+
+    same_day = {
+        "submitter_id": "TCGA-AA-9002",
+        "demographic": {"vital_status": "Alive"},
+        "diagnoses": [
+            {"submitter_id": "d_primary", "days_to_diagnosis": 0,
+             "classification_of_tumor": "primary",
+             "diagnosis_is_primary_disease": True, "ajcc_pathologic_m": "MX"},
+            {"submitter_id": "d_sync", "days_to_diagnosis": 0,
+             "classification_of_tumor": "Synchronous primary",
+             "diagnosis_is_primary_disease": False, "ajcc_pathologic_m": "M0"},
+        ],
+    }
+    assert extract_field_bank_raw_values(
+        same_day, "diagnoses[].ajcc_pathologic_m", landmark_time=0
+    ) == ["MX"]
+
+
+def test_treatment_selection_uses_end_not_start():
+    from discovery.field_bank import extract_field_bank_raw_values
+
+    case = {
+        "submitter_id": "TCGA-AA-9003",
+        "demographic": {"vital_status": "Alive"},
+        "diagnoses": [{
+            "days_to_diagnosis": 0,
+            "days_to_last_follow_up": 100,
+            "treatments": [
+                {"submitter_id": "tx_start_only", "number_of_cycles": 4,
+                 "days_to_treatment_start": 10},
+                {"submitter_id": "tx_completed", "number_of_cycles": 8,
+                 "days_to_treatment_start": 20, "days_to_treatment_end": 80},
+            ],
+        }],
+    }
+    assert extract_field_bank_raw_values(
+        case, "diagnoses[].treatments[].number_of_cycles", landmark_time=100
+    ) == [8]
+    assert extract_field_bank_raw_values(
+        case, "diagnoses[].treatments[].number_of_cycles", landmark_time=50
+    ) == []
+
+    outcome = {
+        "submitter_id": "TCGA-AA-9004",
+        "demographic": {"vital_status": "Alive"},
+        "diagnoses": [{
+            "days_to_diagnosis": 0,
+            "days_to_last_follow_up": 100,
+            "treatments": [
+                {"submitter_id": "tx_outcome", "number_of_cycles": 6,
+                 "days_to_treatment_start": 20, "days_to_treatment_end": 60,
+                 "treatment_outcome": "Complete Response"},
+            ],
+        }],
+    }
+    assert extract_field_bank_raw_values(
+        outcome, "diagnoses[].treatments[].number_of_cycles", landmark_time=100
+    ) == [6]
+
+
+def test_field_bank_off_keeps_legacy_primary_selection():
+    from discovery.field_bank import extract_field_bank_raw_values
+
+    case = {
+        "submitter_id": "TCGA-AA-9005",
+        "demographic": {"vital_status": "Alive"},
+        "diagnoses": [
+            {"submitter_id": "d_prior", "days_to_diagnosis": -8,
+             "classification_of_tumor": "Prior primary",
+             "diagnosis_is_primary_disease": False,
+             "ajcc_pathologic_stage": "Stage 0is"},
+            {"submitter_id": "d0", "days_to_diagnosis": 0,
+             "classification_of_tumor": "primary",
+             "diagnosis_is_primary_disease": True,
+             "ajcc_pathologic_stage": "Stage III"},
+        ],
+    }
+    assert extract_field_bank_raw_values(
+        case, "diagnoses[].ajcc_pathologic_stage", landmark=False
+    ) == ["Stage 0is"]
+    assert extract_field_bank_raw_values(
+        case, "diagnoses[].ajcc_pathologic_stage", landmark_time=0
+    ) == ["Stage III"]

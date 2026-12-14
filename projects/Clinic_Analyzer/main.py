@@ -201,7 +201,10 @@ if __name__ == "__main__":
         type_of_pathway=args.type_of_path,
         modality=args.modality,
         gene_dir=args.gene_dir,
-        fold_internal_binning=bool(getattr(args, "fixed_final_epoch", False)),
+        # Formal clinical protocol: whole-cohort bins fitted once in the
+        # factory and shared by all five folds.  Fold-internal bins remain a
+        # historical helper only; no standard entry enables them.
+        fold_internal_binning=False,
     )
     _write_filter_log(args)
     main(args)

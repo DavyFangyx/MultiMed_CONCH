@@ -2,12 +2,14 @@
 
 The input is a JSON-shaped prediction table produced by a future run.  This
 module never trains or queues; it verifies paired full/R-only predictions,
-computes fold-level C and v(R→O), and uses shared patient bootstrap resamples.
-Figures are emitted only when the required statistics columns are present.
+computes fold-level C and v(R→O), and uses within-fold event/censor stratified
+shared patient bootstrap resamples.  Figures are emitted only when the required
+statistics columns are present.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -186,6 +188,19 @@ def _mean_if_complete(values: Sequence[float | None], expected_n: int) -> float 
     return float(np.mean(finite)) if all(np.isfinite(finite)) else None
 
 
+def _label_time_matches(observed: float, expected: float) -> bool:
+    """Compare prediction time to its source label at source precision.
+
+    Neural datasets store label time as float32 while the source label CSV is
+    float64.  A float32-rounded source value is therefore an exact match, not a
+    semantic difference.  No general tolerance is widened beyond that.
+    """
+    if math.isclose(observed, expected, rel_tol=0.0, abs_tol=1e-5):
+        return True
+    expected32 = float(np.float32(expected))
+    return math.isclose(observed, expected32, rel_tol=0.0, abs_tol=1e-6)
+
+
 def _validate_label(label: Mapping[str, Any], dataset: str, pid: str) -> tuple[float, int]:
     try:
         time = float(label["time"])
@@ -232,8 +247,10 @@ def summarize_predictions(
 
     Point estimates and bootstrap use exactly the same frozen fold aggregation:
     a per-fold C/v is computed, then the fold values are averaged.  Folds are
-    never concatenated across risk scales.  Full-only fields are retained; a
-    missing R-only view is an explicit status, not a dropped row.
+    never concatenated across risk scales.  Bootstrap resamples are drawn
+    within each fold, stratified by event/censor status, and the same patient
+    index vector is shared by every field/model/view.  Full-only fields are
+    retained; a missing R-only view is an explicit status, not a dropped row.
     """
     if n_bootstrap < 1:
         raise ValueError("n_bootstrap must be positive")
@@ -255,7 +272,103 @@ def summarize_predictions(
                 missing = sorted(set(expected_fields) - present_fields)
                 extra = sorted(present_fields - set(expected_fields))
                 raise ValueError(f"{dataset}: field support mismatch; missing={missing[:10]} extra={extra[:10]}")
-    rng = np.random.default_rng(int(seed))
+    # Canonical patient order per dataset x fold for the shared bootstrap.
+    # Expected support is authoritative; otherwise use the sorted union of the
+    # prediction supports.  The bootstrap plan is built before the field loop,
+    # so adding/removing/ordering fields cannot change the sampled patients.
+    canonical_folds: dict[str, dict[int, list[str]]] = {}
+    if expected_support is not None:
+        for dataset in fields_by_dataset:
+            folds_map, _ = _expected_folds(expected_support, dataset)
+            canonical_folds[dataset] = {
+                int(key): [str(pid) for pid in ids]
+                for key, ids in folds_map.items()
+            }
+    else:
+        fold_patients: dict[str, dict[int, set[str]]] = {}
+        for row in predictions:
+            dataset = str(row["dataset"])
+            fold = int(row["fold"])
+            fold_patients.setdefault(dataset, {}).setdefault(fold, set()).update(
+                str(patient["patient_id"]) for patient in row.get("patients", [])
+            )
+        canonical_folds = {
+            dataset: {fold: sorted(ids) for fold, ids in folds.items()}
+            for dataset, folds in fold_patients.items()
+        }
+    if expected_support is not None:
+        predicted_folds: dict[str, set[int]] = {}
+        for row in predictions:
+            predicted_folds.setdefault(str(row["dataset"]), set()).add(int(row["fold"]))
+        for dataset, folds in canonical_folds.items():
+            expected_set = {int(fold) for fold in folds}
+            present_set = predicted_folds.get(dataset, set())
+            if expected_set != present_set:
+                raise ValueError(
+                    f"{dataset}: fold support differs from expected; "
+                    f"present={sorted(present_set)} expected={sorted(expected_set)}"
+                )
+    # Bootstrap is paired within dataset x fold and stratified by event status.
+    # Build one event lookup from the validated prediction rows before the
+    # field loop; every canonical patient must have a consistent 0/1 event.
+    event_by_patient: dict[str, dict[str, int]] = {}
+    for row in predictions:
+        dataset = str(row["dataset"])
+        for patient in row.get("patients", []):
+            try:
+                pid = str(patient["patient_id"])
+                event = int(patient["event"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"{dataset}: invalid patient event status: {exc}") from exc
+            if event not in (0, 1):
+                raise ValueError(f"{dataset}: event must be exactly 0/1 for {pid}")
+            previous = event_by_patient.setdefault(dataset, {}).setdefault(pid, event)
+            if previous != event:
+                raise ValueError(f"{dataset}: inconsistent event status across rows for {pid}")
+
+    bootstrap_plans: dict[str, dict[int, list[np.ndarray]]] = {}
+    for dataset, folds in canonical_folds.items():
+        # Per-cancer block: a stable dataset-specific seed keeps draws
+        # independent across cancers and unchanged by field ordering.
+        dataset_seed = int(seed) ^ int.from_bytes(
+            hashlib.sha256(dataset.encode("utf-8")).digest()[:8], "little")
+        dataset_rng = np.random.default_rng(dataset_seed)
+        events = event_by_patient.get(dataset, {})
+        bootstrap_plans[dataset] = {}
+        for fold in sorted(folds):
+            ids = folds[fold]
+            missing = [pid for pid in ids if pid not in events]
+            if missing:
+                raise ValueError(
+                    f"{dataset} fold {fold}: missing event status for bootstrap support; "
+                    f"patients={missing[:10]}"
+                )
+            # Each stratum is resampled with replacement to its own original
+            # patient count; the two parts are recombined into one canonical
+            # index vector shared by every field/model/view in this fold.
+            event_positions = np.asarray(
+                [index for index, pid in enumerate(ids) if events[pid] == 1],
+                dtype=np.int64,
+            )
+            censor_positions = np.asarray(
+                [index for index, pid in enumerate(ids) if events[pid] == 0],
+                dtype=np.int64,
+            )
+            plans: list[np.ndarray] = []
+            for _ in range(int(n_bootstrap)):
+                parts: list[np.ndarray] = []
+                if event_positions.size:
+                    parts.append(event_positions[
+                        dataset_rng.integers(0, event_positions.size,
+                                             size=event_positions.size)])
+                if censor_positions.size:
+                    parts.append(censor_positions[
+                        dataset_rng.integers(0, censor_positions.size,
+                                             size=censor_positions.size)])
+                picks = (np.sort(np.concatenate(parts), kind="stable")
+                         if parts else np.zeros(0, dtype=np.int64))
+                plans.append(picks)
+            bootstrap_plans[dataset][fold] = plans
     output_rows: list[dict[str, Any]] = []
     for (dataset, field, model), views in sorted(groups.items()):
         full_folds = _view_folds(views.get("full", []), f"{dataset}/{field}/{model}/full")
@@ -275,7 +388,7 @@ def summarize_predictions(
                         if pid not in labels:
                             raise ValueError(f"{dataset}: expected labels lack {pid}")
                         expected_time, expected_event = _validate_label(labels[pid], dataset, pid)
-                        if not math.isclose(expected_time, patient["time"], rel_tol=0.0, abs_tol=1e-5) \
+                        if not _label_time_matches(patient["time"], expected_time) \
                                 or expected_event != patient["event"]:
                             raise ValueError(f"{dataset}: outcome mismatch versus expected labels for {pid}")
         if full_folds and r_folds:
@@ -304,6 +417,11 @@ def summarize_predictions(
                     f"{dataset}/{field}/{model}: fold support differs from expected; "
                     f"present={fold_ids} expected={sorted(expected_fold_set)}"
                 )
+            # The expected fold count is the denominator; never use the number
+            # of surviving folds as if it were the protocol fold count.
+            n_expected = len(expected_folds_map)
+        else:
+            n_expected = len(fold_ids)
         fold_records = []
         for fold in fold_ids:
             full_map = full_folds.get(fold, {})
@@ -315,7 +433,6 @@ def summarize_predictions(
                 "fold": fold, "full": full_map, "r_only": r_map,
                 "c_full": c_full, "c_r_only": c_r, "v_r_only": v_r, "v_status": v_status,
             })
-        n_expected = len(fold_ids)
         c_full_point = _mean_if_complete([record["c_full"] for record in fold_records], n_expected)
         c_r_point = _mean_if_complete([record["c_r_only"] for record in fold_records], n_expected)
         v_point = _mean_if_complete([record["v_r_only"] for record in fold_records], n_expected)
@@ -326,17 +443,25 @@ def summarize_predictions(
         # replicate computes per-fold C/v and then averages the same number of
         # folds as the point estimate; no cross-fold risk pooling.
         boot_full, boot_r, boot_v = [], [], []
-        for _ in range(int(n_bootstrap)):
+        for replicate in range(int(n_bootstrap)):
             sampled_full_folds, sampled_r_folds, sampled_v_folds = [], [], []
             for record in fold_records:
-                common = sorted(set(record["full"]) | set(record["r_only"]))
-                if not common:
+                fold = record["fold"]
+                canonical = canonical_folds.get(dataset, {}).get(fold)
+                if canonical is None:
+                    raise ValueError(
+                        f"{dataset} fold {fold}: no canonical bootstrap support")
+                if not canonical:
                     sampled_full_folds.append(None)
                     sampled_r_folds.append(None)
                     sampled_v_folds.append(None)
                     continue
-                picks = rng.integers(0, len(common), size=len(common))
-                ids = [common[i] for i in picks]
+                plan = bootstrap_plans.get(dataset, {}).get(fold)
+                if plan is None or replicate >= len(plan):
+                    raise ValueError(
+                        f"{dataset} fold {fold}: bootstrap plan missing replicate {replicate}")
+                picks = plan[replicate]
+                ids = [canonical[i] for i in picks]
                 full_sampled = [record["full"][pid] for pid in ids if pid in record["full"]]
                 r_sampled = [record["r_only"][pid] for pid in ids if pid in record["r_only"]]
                 sampled_full_folds.append(_cindex(full_sampled) if full_sampled else None)
@@ -406,6 +531,9 @@ def summarize_predictions(
         "rows": output_rows,
         "n_bootstrap": int(n_bootstrap),
         "bootstrap_seed": int(seed),
+        "bootstrap_scheme": "within_fold_event_censor_stratified_paired",
+        "support_contract": ("expected_support_v1" if expected_support is not None
+                             else "legacy_optional_support"),
         "training": False,
         "queue": False,
     }
@@ -542,6 +670,50 @@ def write_summary_bundle(
     return summary
 
 
+def _logsumexp(values: Sequence[float]) -> float:
+    array = np.asarray(values, dtype=float)
+    if array.size == 0:
+        return float("-inf")
+    maximum = float(np.max(array))
+    if not np.isfinite(maximum):
+        return maximum
+    return maximum + float(np.log(np.sum(np.exp(array - maximum))))
+
+
+def _log1mexp_exp(exponent: float) -> float:
+    """log(1-exp(-exp(exponent))), stable for very negative exponent.
+
+    ``exp(exponent)`` can underflow for a legal risk like -1000; the true
+    event mass is then still positive and its log is ``exponent``.
+    """
+    if not math.isfinite(exponent):
+        return float(exponent) if exponent == float("-inf") else 0.0
+    if exponent > 700.0:
+        return 0.0
+    x = -math.exp(exponent)
+    if x == 0.0:
+        # log(1-exp(-exp(t))) = t + O(exp(t)) for very negative t.
+        return float(exponent)
+    term = math.expm1(x)
+    if term >= 0.0:
+        return float("nan")
+    return float(math.log(-term))
+
+
+def _log_h0_increment(prev_log_h0: float, current_log_h0: float) -> float:
+    """log(H0(current)-H0(prev)); -inf means a genuinely empty increment."""
+    if math.isinf(current_log_h0) and current_log_h0 < 0.0:
+        return float("-inf")
+    if math.isinf(prev_log_h0) and prev_log_h0 < 0.0:
+        return float(current_log_h0)
+    if current_log_h0 <= prev_log_h0:
+        return float("-inf")
+    delta = math.expm1(prev_log_h0 - current_log_h0)
+    if delta >= 0.0:
+        return float("-inf")
+    return float(current_log_h0 + math.log(-delta))
+
+
 def cox_breslow_nll(
     train_times: Sequence[float],
     train_events: Sequence[bool],
@@ -559,8 +731,9 @@ def cox_breslow_nll(
     neural heads: for bin k, the event mass is ``S(k-1)-S(k)`` and the censored
     survival is ``S(k)``, where ``S(t)=exp(-H0(t)*exp(risk))``.  A test event
     is never assigned the jump of an earlier event time.  ``edges`` must be a
-    training-side frozen grid ending with ``inf``; if omitted, it is built from
-    training times only.
+    frozen evaluation grid with finite nonterminal edges; the terminal edge may
+    be ``inf`` or the current protocol's finite global max+eps.  If omitted,
+    it is built from training times only.
     """
     t_train = np.asarray(train_times, dtype=float)
     e_train_raw = list(train_events)
@@ -591,42 +764,68 @@ def cox_breslow_nll(
     if not np.any(e_train):
         raise ValueError("no training events for Cox baseline")
     event_times = np.unique(t_train[e_train])
-    exp_train = np.exp(np.clip(r_train, -50, 50))
-    steps = []
+    log_steps = []
     for time in event_times:
         at_risk = t_train >= time
-        denominator = float(exp_train[at_risk].sum())
+        log_denominator = _logsumexp(r_train[at_risk])
         events = float(np.sum((t_train == time) & e_train))
-        steps.append(events / denominator if denominator > 0 else 0.0)
-    cumulative_steps = np.cumsum(np.asarray(steps, dtype=float))
+        if events <= 0.0 or not np.isfinite(log_denominator):
+            log_steps.append(float("-inf"))
+        else:
+            log_steps.append(float(math.log(events) - log_denominator))
     finite_edges = edge_array[:-1]
-    h0_at_edges = []
+    log_h0_at_edges = []
     for edge in finite_edges:
         # The neural scoring uses searchsorted(..., side='right'): an event at
         # exactly the edge belongs to the next bin.  Therefore the cumulative
         # baseline at a finite edge must use event_times < edge, not <=.
-        eligible = event_times < edge
-        h0_at_edges.append(float(cumulative_steps[np.where(eligible)[0][-1]]) if np.any(eligible) else 0.0)
-    h0_by_edge = np.asarray(h0_at_edges + [float(cumulative_steps[-1])], dtype=float)
+        eligible = np.where(event_times < edge)[0]
+        log_h0_at_edges.append(
+            _logsumexp(np.asarray(log_steps, dtype=float)[eligible])
+            if eligible.size else float("-inf")
+        )
+    log_h0_by_edge = np.asarray(
+        log_h0_at_edges + [_logsumexp(np.asarray(log_steps, dtype=float))],
+        dtype=float,
+    )
+
+    def _log_survival(log_h0: float, risk: float) -> float:
+        if math.isinf(log_h0) and log_h0 < 0.0:
+            return 0.0
+        exponent = log_h0 + float(risk)
+        if math.isinf(exponent) and exponent < 0.0:
+            return 0.0
+        try:
+            return -math.exp(exponent)
+        except OverflowError:
+            return float("-inf")
+
     bins = np.minimum(np.searchsorted(edge_array, t_test, side="right"), len(edge_array) - 1)
-    exp_test = np.exp(np.clip(r_test, -50, 50))
     nll = []
-    for time, event, risk, bin_index in zip(t_test, e_test, exp_test, bins):
-        prev_h0 = h0_by_edge[bin_index - 1] if bin_index > 0 else 0.0
-        current_h0 = h0_by_edge[bin_index]
-        s_prev = float(np.exp(-prev_h0 * risk))
-        s_cur = float(np.exp(-current_h0 * risk))
-        mass = s_prev - s_cur
+    for time, event, risk, bin_index in zip(t_test, e_test, r_test, bins):
+        prev_log_h0 = (float(log_h0_by_edge[bin_index - 1])
+                       if bin_index > 0 else float("-inf"))
+        current_log_h0 = float(log_h0_by_edge[bin_index])
         if event:
-            if mass <= 0.0 or not np.isfinite(mass):
+            # Event mass = S(prev) * (1 - exp(-deltaH*exp(risk))).  Keep both
+            # factors in log space: deltaH*exp(risk) can underflow even when
+            # its log is a legal finite NLL (e.g. test risk=-1000).
+            delta_log_h0 = _log_h0_increment(prev_log_h0, current_log_h0)
+            log_s_prev = _log_survival(prev_log_h0, float(risk))
+            log_term = (_log1mexp_exp(delta_log_h0 + float(risk))
+                        if math.isfinite(delta_log_h0) else float("-inf"))
+            if not (math.isfinite(delta_log_h0)
+                    and math.isfinite(log_s_prev)
+                    and math.isfinite(log_term)):
+                # A genuinely empty event bin (deltaH=0) or an underflowed
+                # mass is not estimable; never fabricate a finite value.
                 nll.append(float("nan"))
             else:
-                nll.append(float(-np.log(mass)))
+                log_mass = log_s_prev + log_term
+                nll.append(float(-log_mass) if math.isfinite(log_mass) else float("nan"))
         else:
-            if s_cur <= 0.0 or not np.isfinite(s_cur):
-                nll.append(float("nan"))
-            else:
-                nll.append(float(-np.log(s_cur)))
+            log_s_cur = _log_survival(current_log_h0, float(risk))
+            nll.append(float(-log_s_cur) if math.isfinite(log_s_cur) else float("nan"))
     return nll
 
 

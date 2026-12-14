@@ -264,13 +264,46 @@ def validate_inventory_bank(bank_index: Mapping[str, Any]) -> dict[str, Any]:
 
     inventory_dir = Path(inventory["inventory_dir"])
     if not inventory_dir.is_absolute():
-        inventory_dir = PROJECT_ROOT / inventory_dir
+        candidates = [PROJECT_ROOT / inventory_dir, PROJECT_ROOT.parent / inventory_dir]
+        if str(inventory_dir).startswith("projects/"):
+            candidates.insert(0, PROJECT_ROOT.parent / inventory_dir)
+            candidates.append(PROJECT_ROOT / str(inventory_dir)[len("projects/"):])
+        elif str(inventory_dir).startswith("results/"):
+            candidates.insert(0, PROJECT_ROOT / inventory_dir)
+            candidates.append(PROJECT_ROOT.parent / inventory_dir)
+        inventory_dir = next(
+            (candidate for candidate in candidates
+             if (candidate / "field_registry.csv").is_file()),
+            PROJECT_ROOT / inventory_dir,
+        )
     rows, metadata = _inventory_pool_rows(
         inventory_dir, str(bank_index.get("dataset", "")), str(inventory["inventory_pool"])
     )
     pool_fields = [str(row["field_path"]) for row in rows]
     bank_fields = [str(field) for field in bank_index.get("fields") or []]
-    extra = [field for field in bank_fields if field not in pool_fields]
+    readout_meta = bank_index.get("semantic_readout") or {}
+    readout_fields = [str(field) for field in (readout_meta.get("columns") or [])]
+    readout_categories = {str(field): str(value)
+                          for field, value in (readout_meta.get("categories") or {}).items()}
+    if readout_fields:
+        readout_path = Path(str(readout_meta.get("index") or ""))
+        if not readout_path.is_file():
+            raise FileNotFoundError(
+                f"inventory prompt bank readout index missing: {readout_path}")
+        readout_index = json.loads(readout_path.read_text(encoding="utf-8"))
+        actual = {str(column["id"]): column for column in readout_index.get("columns") or []}
+        missing = [field for field in readout_fields if field not in actual]
+        if missing:
+            raise ValueError(
+                f"prompt bank readout columns absent from readout index: {missing[:10]}")
+        mismatched = [field for field in readout_fields
+                      if readout_categories.get(field)
+                      != str(actual[field].get("component_category"))]
+        if mismatched:
+            raise ValueError(
+                f"prompt bank readout categories disagree with the index: {mismatched[:10]}")
+    extra = [field for field in bank_fields
+             if field not in pool_fields and field not in set(readout_fields)]
     if extra:
         raise ValueError(
             f"inventory bank contains fields outside the declared pool: {extra[:10]}"
@@ -279,6 +312,8 @@ def validate_inventory_bank(bank_index: Mapping[str, Any]) -> dict[str, Any]:
         "status": "inventory_bank",
         "pool_fields": pool_fields,
         "bank_fields": bank_fields,
+        "readout_fields": readout_fields,
+        "readout_categories": readout_categories,
         "field_subset": bool(bank_index.get("field_subset")),
         "inventory_pool_order_sha256": metadata.get("inventory_pool_order_sha256"),
     }

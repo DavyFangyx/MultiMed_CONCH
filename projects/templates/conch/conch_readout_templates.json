@@ -1,0 +1,1198 @@
+{
+  "rows": [
+    {
+      "group": "pathology_detail",
+      "component": "bone_marrow_malignant_cells",
+      "speech": "bone marrow malignant cells",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "breslow_thickness",
+      "speech": "breslow thickness",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "breslow_thickness_category",
+      "speech": "breslow thickness category",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "circumferential_resection_margin",
+      "speech": "circumferential resection margin",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "consistent_pathology_review",
+      "speech": "consistent pathology review",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "epithelioid_cell_percent_range",
+      "speech": "epithelioid cell percent range",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "extracapsular_extension",
+      "speech": "extracapsular extension",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "extracapsular_extension_present",
+      "speech": "extracapsular extension present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "extranodal_extension",
+      "speech": "extranodal extension",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "extraocular_nodule_size",
+      "speech": "extraocular nodule size",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "extrascleral_extension_present",
+      "speech": "extrascleral extension present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "extrathyroid_extension",
+      "speech": "extrathyroid extension",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "greatest_tumor_dimension",
+      "speech": "greatest tumor dimension",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "intratubular_germ_cell_neoplasia_present",
+      "speech": "intratubular germ cell neoplasia present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_node_dissection_method",
+      "speech": "lymph node dissection method",
+      "r_template": "The record status of the {speech} at {site_text} is {state}.",
+      "v_template": "The patient's {speech} at {site_text} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_node_dissection_site",
+      "speech": "lymph node dissection sites",
+      "r_template": "The record status of the lymph node dissection sites is {state}.",
+      "v_template": "The lymph node dissection sites were {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_node_involved_site",
+      "speech": "lymph node involved sites",
+      "r_template": "The record status of the lymph node involved sites is {state}.",
+      "v_template": "The lymph node involved sites were {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_node_involvement",
+      "speech": "lymph node involvement",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_nodes_positive",
+      "speech": "number of lymph nodes positive",
+      "r_template": "The record status of the number of lymph nodes positive at {site_text} site is {state}.",
+      "v_template": "The number of lymph nodes positive at {site_text} site was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_nodes_removed",
+      "speech": "lymph nodes removed",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymph_nodes_tested",
+      "speech": "number of lymph nodes tested",
+      "r_template": "The record status of the number of lymph nodes tested at {site_text} site is {state}.",
+      "v_template": "The number of lymph nodes tested at {site_text} site was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "lymphatic_invasion_present",
+      "speech": "lymphatic invasion present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "margin_status",
+      "speech": "margin status",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "measurement_type",
+      "speech": "measurement type",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "measurement_unit",
+      "speech": "measurement unit",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "micrometastasis_present",
+      "speech": "micrometastasis present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "necrosis_percent",
+      "speech": "necrosis percent",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "necrosis_present",
+      "speech": "necrosis present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "non_nodal_tumor_deposits",
+      "speech": "non nodal tumor deposits",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "percent_tumor_invasion",
+      "speech": "percent tumor invasion",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "perineural_invasion_present",
+      "speech": "perineural invasion present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "prcc_type",
+      "speech": "prcc type",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "sarcomatoid_percent",
+      "speech": "sarcomatoid percent",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "sarcomatoid_present",
+      "speech": "sarcomatoid present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "spindle_cell_percent_range",
+      "speech": "spindle cell percent range",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_basal_diameter",
+      "speech": "tumor basal diameter",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_burden",
+      "speech": "tumor burden",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_depth_descriptor",
+      "speech": "tumor depth descriptor",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_depth_measurement",
+      "speech": "tumor depth measurement",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_infiltrating_lymphocytes",
+      "speech": "tumor infiltrating lymphocytes",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_infiltrating_macrophages",
+      "speech": "tumor infiltrating macrophages",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_largest_dimension_diameter",
+      "speech": "tumor largest dimension diameter",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_length_measurement",
+      "speech": "tumor length measurement",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_level_prostate",
+      "speech": "tumor level prostate",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_shape",
+      "speech": "tumor shape",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "tumor_width_measurement",
+      "speech": "tumor width measurement",
+      "r_template": "The record status of the {speech}{identity} is {state}.",
+      "v_template": "The recorded {speech}{identity} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "vascular_invasion_present",
+      "speech": "vascular invasion present",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "vascular_invasion_type",
+      "speech": "vascular invasion type",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "pathology_detail",
+      "component": "zone_of_origin_prostate",
+      "speech": "zone of origin prostate",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "molecular_marker",
+      "component": "result",
+      "speech": "test result",
+      "r_template": "The record status of the {object} test result with method {method_text} is {state}.",
+      "v_template": "The {method_prefix}test result for {object} was {value}{method_suffix}."
+    },
+    {
+      "group": "molecular_marker",
+      "component": "value",
+      "speech": "test value",
+      "r_template": "The record status of the {object} test value with method {method_text} in {unit_text} is {state}.",
+      "v_template": "The {method_prefix}test value for {object}{unit_phrase} was {value}{method_suffix}."
+    },
+    {
+      "group": "molecular_lab",
+      "component": "result",
+      "speech": "laboratory result",
+      "r_template": "The record status of the {object} laboratory result with method {method_text} is {state}.",
+      "v_template": "The {object} laboratory result was {value}, with method {method_text}."
+    },
+    {
+      "group": "molecular_lab",
+      "component": "value",
+      "speech": "laboratory value",
+      "r_template": "The record status of the {object} laboratory value with unit {unit_text} and method {method_text} is {state}.",
+      "v_template": "The {object} laboratory value was {value}{unit_phrase}{method_phrase}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "therapeutic_agents",
+      "speech": "recorded medications",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} were {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_anatomic_sites",
+      "speech": "recorded treatment anatomic sites",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} were {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "route_of_administration",
+      "speech": "recorded route of administration",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} were {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_type",
+      "speech": "treatment type",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "number_of_cycles",
+      "speech": "number of cycles",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_intent_type",
+      "speech": "treatment intent type",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "prescribed_dose",
+      "speech": "prescribed dose",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "prescribed_dose_units",
+      "speech": "prescribed dose units",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_dose",
+      "speech": "treatment dose",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_dose_max",
+      "speech": "treatment dose max",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_dose_units",
+      "speech": "treatment dose units",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "number_of_fractions",
+      "speech": "number of fractions",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_or_therapy",
+      "speech": "treatment or therapy",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_type_administered",
+      "speech": "treatment type administered",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "chemo_concurrent_to_radiation",
+      "speech": "chemo concurrent to radiation",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "margin_status",
+      "speech": "margin status",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "margin_distance",
+      "speech": "margin distance",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "margins_involved_site",
+      "speech": "margins involved site",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "regimen_or_line_of_therapy",
+      "speech": "regimen or line of therapy",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "pretreatment",
+      "speech": "pretreatment",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "course_number",
+      "speech": "course number",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_frequency",
+      "speech": "treatment frequency",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "treatment_duration",
+      "speech": "treatment duration",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "therapeutic_levels_achieved",
+      "speech": "therapeutic levels achieved",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "therapeutic_target_level",
+      "speech": "therapeutic target level",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "drug_category",
+      "speech": "drug category",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "radiosensitizing_agent",
+      "speech": "radiosensitizing agent",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "embolic_agent",
+      "speech": "embolic agent",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "lesions_treated_number",
+      "speech": "lesions treated number",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "reason_treatment_not_given",
+      "speech": "reason treatment not given",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "treatment_event",
+      "component": "clinical_trial_indicator",
+      "speech": "clinical trial indicator",
+      "r_template": "The record status of the {speech} for treatment type {type} is {state}.",
+      "v_template": "The {speech} for treatment type {type} was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "aids_risk_factors",
+      "speech": "aids risk factors",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "bmi",
+      "speech": "BMI",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "body_surface_area",
+      "speech": "body surface area",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "cd4_count",
+      "speech": "cd4 count",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "cdc_hiv_risk_factors",
+      "speech": "cdc hiv risk factors",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "comorbidities",
+      "speech": "comorbidities",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "comorbidity_method_of_diagnosis",
+      "speech": "comorbidity method of diagnosis",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "diabetes_treatment_type",
+      "speech": "diabetes treatment type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "dlco_ref_predictive_percent",
+      "speech": "dlco ref predictive percent",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "exercise_frequency_weekly",
+      "speech": "exercise frequency weekly",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "eye_color",
+      "speech": "eye color",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "fertility_history",
+      "speech": "fertility history",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "fev1_fvc_post_bronch_percent",
+      "speech": "fev1 fvc post bronch percent",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "fev1_fvc_pre_bronch_percent",
+      "speech": "fev1 fvc pre bronch percent",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "fev1_ref_post_bronch_percent",
+      "speech": "fev1 ref post bronch percent",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "fev1_ref_pre_bronch_percent",
+      "speech": "fev1 ref pre bronch percent",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "haart_treatment_indicator",
+      "speech": "haart treatment indicator",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "height",
+      "speech": "height",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hiv_viral_load",
+      "speech": "hiv viral load",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hormonal_contraceptive_type",
+      "speech": "hormonal contraceptive type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hormonal_contraceptive_use",
+      "speech": "hormonal contraceptive use",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hormonal_replacement_therapy_status",
+      "speech": "hormonal replacement therapy status",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hormone_replacement_therapy_type",
+      "speech": "hormone replacement therapy type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hysterectomy_margins_involved",
+      "speech": "hysterectomy margins involved",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "hysterectomy_type",
+      "speech": "hysterectomy type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "immunosuppressive_treatment_type",
+      "speech": "immunosuppressive treatment type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "menopause_status",
+      "speech": "menopause status",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "myasthenia_gravis_classification",
+      "speech": "myasthenia gravis classification",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "nadir_cd4_count",
+      "speech": "nadir cd4 count",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "nononcologic_therapeutic_agents",
+      "speech": "nononcologic therapeutic agents",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "number_of_pregnancies",
+      "speech": "number of pregnancies",
+      "r_template": "The record status of the number of pregnancies with outcome {outcome} in the pregnancy history is {state}.",
+      "v_template": "In the pregnancy history, the number of pregnancies with outcome {outcome} was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "oxygen_use_indicator",
+      "speech": "oxygen use indicator",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "oxygen_use_type",
+      "speech": "oxygen use type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "pancreatitis_onset_year",
+      "speech": "pancreatitis onset year",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "pregnancy_outcome",
+      "speech": "pregnancy outcome",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "pregnant_at_diagnosis",
+      "speech": "pregnant at diagnosis",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "premature_at_birth",
+      "speech": "premature at birth",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "reflux_treatment_type",
+      "speech": "reflux treatment type",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "risk_factor_method_of_diagnosis",
+      "speech": "risk factor method of diagnosis",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "risk_factor_treatment",
+      "speech": "risk factor treatment",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "risk_factors",
+      "speech": "risk factors",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "treatment_frequency",
+      "speech": "treatment frequency",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "undescended_testis_corrected",
+      "speech": "undescended testis corrected",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "undescended_testis_corrected_age_range",
+      "speech": "undescended testis corrected age range",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "undescended_testis_corrected_laterality",
+      "speech": "undescended testis corrected laterality",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "undescended_testis_corrected_method",
+      "speech": "undescended testis corrected method",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "undescended_testis_history",
+      "speech": "undescended testis history",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "undescended_testis_history_laterality",
+      "speech": "undescended testis history laterality",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "viral_hepatitis_serology_tests",
+      "speech": "viral hepatitis serology tests",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "weeks_gestation_at_birth",
+      "speech": "weeks gestation at birth",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "weight",
+      "speech": "weight",
+      "r_template": "The record status of the {speech} in the {semantic_group} assessment is {state}.",
+      "v_template": "The recorded {speech} in the {semantic_group} assessment was {value}."
+    },
+    {
+      "group": "oca_record",
+      "component": "semantic_group",
+      "speech": "other clinical attribute semantic groups",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The {speech} were {value}."
+    },
+    {
+      "group": "family_pedigree",
+      "component": "relationship_type",
+      "speech": "relative relationship",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded {speech} was {value}."
+    },
+    {
+      "group": "family_pedigree",
+      "component": "relationship_primary_diagnosis",
+      "speech": "relative cancer diagnosis",
+      "r_template": "The record status of the cancer diagnosis for the patient's {relationship} is {state}.",
+      "v_template": "The patient's {relationship} had a recorded diagnosis of {value}."
+    },
+    {
+      "group": "family_pedigree",
+      "component": "relationship_age_at_diagnosis",
+      "speech": "relative age at diagnosis",
+      "r_template": "The record status of the age at diagnosis for the patient's {relationship} with {cancer} is {state}.",
+      "v_template": "The age at diagnosis for the patient's {relationship} with {cancer} was {value}."
+    },
+    {
+      "group": "family_pedigree",
+      "component": "relative_with_cancer_history",
+      "speech": "relative cancer history",
+      "r_template": "The record status of the reported cancer history for the patient's {relationship} is {state}.",
+      "v_template": "The reported presence of cancer in the patient's {relationship} was {value}."
+    },
+    {
+      "group": "family_summary",
+      "component": "relationship_primary_diagnosis",
+      "speech": "family cancer entry",
+      "r_template": "The record status of the family cancer entry for {cancer} is {state}.",
+      "v_template": "The reported family cancer entry for {cancer} was {value}."
+    },
+    {
+      "group": "family_summary",
+      "component": "relative_with_cancer_history",
+      "speech": "family cancer history",
+      "r_template": "The record status of the reported presence of {cancer} in the family is {state}.",
+      "v_template": "The reported presence of {cancer} in the family was {value}."
+    },
+    {
+      "group": "family_summary",
+      "component": "relatives_with_cancer_history_count",
+      "speech": "number of relatives with cancer history",
+      "r_template": "The record status of the number of relatives with cancer history for {cancer} is {state}.",
+      "v_template": "The number of relatives with cancer history for {cancer} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "exposure_type",
+      "speech": "exposure type",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "exposure_source",
+      "speech": "exposure source",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "type_of_smoke_exposure",
+      "speech": "type of smoke exposure",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "tobacco_smoking_status",
+      "speech": "tobacco smoking status",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "tobacco_smoking_onset_year",
+      "speech": "tobacco smoking onset year",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "tobacco_smoking_quit_year",
+      "speech": "tobacco smoking quit year",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "pack_years_smoked",
+      "speech": "smoking exposure",
+      "r_template": "The record status of the smoking exposure for Tobacco exposure is {state}.",
+      "v_template": "For Tobacco exposure, the recorded smoking exposure was {value} pack-years."
+    },
+    {
+      "group": "exposure",
+      "component": "cigarettes_per_day",
+      "speech": "cigarettes per day",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "alcohol_history",
+      "speech": "alcohol history",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "alcohol_days_per_week",
+      "speech": "recorded number of drinking days per week",
+      "r_template": "The record status of the recorded number of drinking days per week for Alcohol exposure is {state}.",
+      "v_template": "For Alcohol exposure, the recorded number of drinking days per week was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "alcohol_intensity",
+      "speech": "alcohol intensity",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "alcohol_drinks_per_day",
+      "speech": "recorded number of drinks per day",
+      "r_template": "The record status of the recorded number of drinks per day for Alcohol exposure is {state}.",
+      "v_template": "For Alcohol exposure, the recorded number of drinks per day was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "occupation_type",
+      "speech": "occupation type",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "occupation_duration_years",
+      "speech": "occupation duration years",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "chemical_exposure_type",
+      "speech": "chemical exposure type",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "asbestos_exposure_type",
+      "speech": "asbestos exposure type",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "age_at_onset",
+      "speech": "age at onset",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "age_at_last_exposure",
+      "speech": "age at last exposure",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "exposure_duration_years",
+      "speech": "exposure duration years",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "use_per_day",
+      "speech": "use per day",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "type_of_tobacco_used",
+      "speech": "type of tobacco used",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "smoking_frequency",
+      "speech": "smoking frequency",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "environmental_tobacco_smoke_exposure",
+      "speech": "environmental tobacco smoke exposure",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "time_between_waking_and_first_smoke",
+      "speech": "time between waking and first smoke",
+      "r_template": "The record status of the {speech} in the {domain} exposure domain is {state}.",
+      "v_template": "For {domain} exposure, the recorded {speech} was {value}."
+    },
+    {
+      "group": "exposure",
+      "component": "exposure_domain",
+      "speech": "exposure domains",
+      "r_template": "The record status of the {speech} is {state}.",
+      "v_template": "The recorded exposure domains were {value}."
+    }
+  ],
+  "scalars": {
+    "diagnoses[].ajcc_pathologic_stage": {
+      "speech": "AJCC pathologic stage",
+      "r_template": "The record status of the AJCC pathologic stage is {state}.",
+      "v_template": "The patient's AJCC pathologic stage was {value}."
+    },
+    "field_signal_03_tss_code": {
+      "speech": "tissue source site code",
+      "r_template": "The record status of the tissue source site code is {state}.",
+      "v_template": "The tissue source site code is {value}."
+    },
+    "diagnoses[].year_of_diagnosis": {
+      "speech": "year of diagnosis",
+      "r_template": "The record status of the year of diagnosis is {state}.",
+      "v_template": "The year of diagnosis is {value}."
+    }
+  },
+  "schema": "field_graph.conch_readout_templates.v1"
+}

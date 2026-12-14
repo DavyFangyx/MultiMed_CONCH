@@ -77,8 +77,12 @@ class ClinicSubsetEvaluator:
             self.encoding = validate_encoding(inferred_encoding or "prompt")
             self.bank_index = {}
         self.inventory_onehot = (
-            self.bank_index.get("encoding_family") == "onehot_rv"
+            self.bank_index.get("encoding_family") in {"onehot_rv", "ordinary_rv"}
             and bool(self.bank_index.get("snapshot_path"))
+        )
+        self.inventory_prompt = (
+            self.bank_index.get("encoding_family") in {"prompt_rv", "prompt_r3"}
+            and bool(self.bank_index.get("inventory"))
         )
         self.landmark_tag = require_landmark_tag(landmark_tag or inferred_tag)
         self.experiment = experiment if experiment is not None else experiment_from_path(bank)
@@ -218,10 +222,26 @@ class ClinicSubsetEvaluator:
                 extra_args.extend(["--field_idx_by_fold", json.dumps(mapping, ensure_ascii=False)])
             if self.strategy_spec.include_management or self.strategy_pool == "research":
                 extra_args.append("--allow_management_fields")
+        elif self.inventory_prompt:
+            # Inventory prompt bank (R/V two rows per logical field): reference
+            # the bank and pass physical row indices instead of materializing a
+            # subset copy.  Materialized subsets would land in the legacy
+            # outputs/{ds}/greedy subsets tree and could overwrite old-bank
+            # subsets that share the same index scheme.
+            scheme = f"{scheme}__rv2"
+            clinic_dir = Path(self.field_bank_dir) / "embeddings" / "pt"
+            subset_fields = [self.fields[i] for i in idx]
+            from discovery.candidate_pool import physical_rows_for_fields
+
+            rows = physical_rows_for_fields(self.bank_index, subset_fields)
+            extra_args.extend(["--field_idx", ",".join(str(row) for row in rows)])
         elif self.inventory_onehot:
-            # Training-side one-hot: the encoder is fitted per training split
-            # inside Clinic_Analyzer, so no prefit subset matrix is materialized.
-            scheme = f"{scheme}__ohfit"
+            # Training-side one-hot/ordinary: the encoder is fitted per training
+            # split inside Clinic_Analyzer, so no prefit subset matrix is
+            # materialized.
+            family = str(self.bank_index.get("encoding_family") or "")
+            suffix = "ordfit" if family == "ordinary_rv" else "ohfit"
+            scheme = f"{scheme}__{suffix}"
             clinic_dir = Path(self.field_bank_dir) / "embeddings" / "pt"
             subset_fields = [self.fields[i] for i in idx]
             extra_args.extend([

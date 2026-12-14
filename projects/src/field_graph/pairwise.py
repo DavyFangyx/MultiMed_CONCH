@@ -74,18 +74,40 @@ def _validate(snapshot):
     support = set(patients)
     for field, info in fields.items():
         category = info.get("category")
-        known = next((authority[k] for k in _classification_candidates(field, info) if k in authority), None)
-        if field == TSS:
-            known = "M"
-        if category not in {"D", "P", "M"} or category != known:
+        if str(info.get("field_kind", "")).strip() == "group" or info.get("derived_coordinate"):
+            # Logical groups / routing coordinates have no single GDC table
+            # path; their declared category is used, and type comes from the
+            # source field or declared value_type below.
+            known = category if category in {"D", "P", "M"} else None
+        else:
+            known = next((authority[k] for k in _classification_candidates(field, info) if k in authority), None)
+            if field == TSS:
+                known = "M"
+        if category not in {"D", "P", "M"} or (known is not None and category != known):
             raise ValueError(f"unclassified, O or mismatched structure field: {field}")
         if info.get("role", "field") != "field":
             raise ValueError(f"non-field role cannot enter structure: {field}")
         node = nodes[field]
         if set(node.get("R", {})) != support:
             raise ValueError(f"R patient support mismatch: {field}")
-        observed = {p for p, r in node["R"].items() if is_observed_state(r)}
-        if set(node.get("V", {})) != observed:
+        from field_graph.shared_rv_view import shared_r_state, v_view
+        observed = {p for p, r in node["R"].items()
+                    if shared_r_state(field, r, node.get("V", {}).get(p)) == "observed"}
+        derived_v = set(v_view({"nodes": nodes})[field])
+        unavailable_map = node.get("V_unavailable") or {}
+        if unavailable_map and not (
+                str(info.get("field_kind", "")) == "group_column"
+                and str(info.get("value_type", "")) == "numeric"):
+            raise ValueError(f"V_unavailable scope is not a numeric group column: {field}")
+        unavailable_values = node.get("V_unavailable_values") or {}
+        if unavailable_map and set(str(pid) for pid in unavailable_values) != set(str(pid) for pid in unavailable_map):
+            raise ValueError(f"V_unavailable evidence keys mismatch: {field}")
+        for pid, reason in unavailable_map.items():
+            values = unavailable_values.get(pid)
+            if str(reason) != "numeric_conflict" or not isinstance(values, (list, tuple)) or len(set(float(v) for v in values)) < 2:
+                raise ValueError(f"V_unavailable evidence invalid: {field}:{pid}")
+        unavailable = set(str(pid) for pid in unavailable_map)
+        if derived_v != observed - unavailable:
             raise ValueError(f"R/V observation gate mismatch: {field}")
     return patients, fields, nodes
 
@@ -110,13 +132,26 @@ def build_pairwise_structure(snapshot: Mapping[str, Any], config=None):
         key = hashlib.sha256("\n".join(ids).encode()).hexdigest()
         supports.setdefault(key, ids)
         return key
+    from field_graph.shared_rv_view import project_r, v_view
+    projected_r = project_r({"nodes": raw})
+    derived_v = v_view({"nodes": raw})
     nodes, values, defined = [], {}, {}
     for field, info in fields.items():
+        source_field = str(info.get("source_field") or "")
         dtype = official.get(field, {}).get("type", "")
+        if not dtype and source_field:
+            dtype = next(
+                (official[key].get("type", "")
+                 for key in _classification_candidates(source_field, info)
+                 if key in official and official[key].get("type")),
+                "",
+            )
+        if not dtype and str(info.get("value_type", "")) == "numeric":
+            dtype = "number"
         numeric = field != TSS and _is_numeric_type(dtype)
         for kind in ("R", "V"):
             name = f"{field}:{kind}"
-            source = raw[field][kind]
+            source = projected_r[field] if kind == "R" else derived_v[field]
             mask = np.array([pid in source for pid in patients])
             indices = np.flatnonzero(mask)
             observed = [source[patients[i]] for i in indices]

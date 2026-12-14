@@ -4,7 +4,7 @@
 Test_1a off 臂 raw bank 构建（mask off + 患者集显式 landmark_0）。
 服务对象：Test_1a off 臂（field_raw）与 Test_2b report 臂的切片基座。
 
-定义（z_notes/Test_series_spec.md §5bis）：
+以下定义对应旧Test原始值对照，当前输入规则见z_notes/protocol2_field_processing/field_filter.md：
     raw 变体 = 字段列表来自 landmark_0 field bank（同一顺序、同一模板），
                但取值提取 `landmark=False`（不施加 t0 槽位 mask，取值全集）。
 

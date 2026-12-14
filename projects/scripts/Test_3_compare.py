@@ -1,7 +1,7 @@
 """Test_3 两臂对照报表: 贪婪最优组合 vs 各工作组合（字段轴链收口, spec §7.2 T31）。
 
 两臂（全部 landmark_0 × mlp_clinic_flatten × seed 0 × 5 折, bank 切片链路;
-臂语义见 z_notes/experiment_list/arm_registry.md）:
+臂语义见 z_notes/backup/experiment_list/arm_registry.md）:
   deleak = 工作完整组合 × lm0（方案 work_lm0_{work}_{ds},与 Test_2b 臂 B 同一产物）
   reach  = 贪婪最优组合 × lm0（方案 greedy_lm0_{ds}, field 取搜索 result.json recommended_subset;
            其 c-index 即搜索 best_cv_c_mean, 同嵌入同模型同折同 seed）

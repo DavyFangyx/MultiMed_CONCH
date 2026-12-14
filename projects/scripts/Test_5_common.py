@@ -1,7 +1,7 @@
 """Test_5 不变性批跑（spec §8bis）共享定义：子检查 → conf 枚举 / 队列 / EXP_GROUP 映射。
 
-口径来源（唯一来源 = `z_notes/Test_series_spec.md` §8bis 与臂注册表
-`z_notes/experiment_list/arm_registry.md`）：
+以下保留旧Test_5兼容行为，臂说明见归档文件
+`z_notes/backup/experiment_list/arm_registry.md`）：
   E_time   E→onehot_ordinary 复现时间轴链对照 {report(raw)/deleak(landmark_0)} × mlp_clinic_flatten
            + reach_raw(greedy_raw_{ds}) 第三臂对 {reach_raw, reach} 的时间侧(2026-10-15 拍板补)
   E_field E→onehot_ordinary 复现字段轴链对照 {deleak(work_lm0_{work}_{ds})/ reach(greedy_lm0_{ds})}

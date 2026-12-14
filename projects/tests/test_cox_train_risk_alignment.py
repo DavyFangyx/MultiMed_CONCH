@@ -73,6 +73,32 @@ def test_collect_train_risks_covers_each_patient_once_for_batch_sizes(monkeypatc
         assert np.asarray(left).tolist() == np.asarray(right).tolist()
 
 
+def test_build_nll_train_metadata_uses_source_labels_and_requested_subset() -> None:
+    class _LabelledLoader:
+        def __init__(self):
+            self.dataset = types.SimpleNamespace(
+                metadata=pd.DataFrame({
+                    "case_id": ["t1", "t2", "t3"],
+                    "survival_months": [1.123456789012345, 2.5, 3.75],
+                    "censorship": [0.0, 1.0, 0.0],
+                }),
+                label_col="survival_months",
+                censorship_var="censorship",
+            )
+
+    out = core_utils._build_nll_train_metadata(
+        _LabelledLoader(), patient_ids=["t3", "t1", "t2"], risks=[0.3, 0.1, 0.2]
+    )
+    assert out["patient_ids"] == ["t3", "t1", "t2"]
+    assert out["time"].tolist() == [3.75, 1.123456789012345, 2.5]
+    assert out["event"].tolist() == [True, True, False]
+    assert out["risk"].tolist() == [0.3, 0.1, 0.2]
+    with pytest.raises(ValueError, match="support differs"):
+        core_utils._build_nll_train_metadata(
+            _LabelledLoader(), patient_ids=["t1"], risks=[0.1]
+        )
+
+
 def test_summary_rejects_non_sequential_loader(monkeypatch) -> None:
     monkeypatch.setattr(core_utils, "_calculate_metrics", _fake_metrics)
     loader = _TrainLoader()
